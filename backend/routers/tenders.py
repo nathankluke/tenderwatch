@@ -1,3 +1,4 @@
+from datetime import date, timedelta
 from fastapi import APIRouter, Depends, Query, HTTPException
 from typing import Optional
 from middleware.auth import get_user_id
@@ -18,63 +19,58 @@ async def list_tenders(
     user_id: str = Depends(get_user_id),
 ):
     client = get_client()
-
-    # Base tender query
-    query = client.table("tenders").select(
-        "id, external_id, platform, title, client, deadline, publication_date, summary, url, pdf_url, created_at"
+    columns = (
+        "id, external_id, platform, title, client, deadline, "
+        "publication_date, summary, url, pdf_url, created_at"
     )
 
-    if platform:
-        query = query.eq("platform", platform)
-    if search:
-        query = query.ilike("title", f"%{search}%")
-
-    tenders_result = query.order("created_at", desc=True).range(
-        offset, offset + limit - 1
-    ).execute()
-    tenders = tenders_result.data
+    if profile_id:
+        # Rank in the database: sorting single pages would hide the best matches
+        today = date.today()
+        query = client.table("tender_scores").select(
+            f"score, matched_keywords, tenders!inner({columns})"
+        ).eq("profile_id", profile_id).eq("user_id", user_id).gte(
+            "score", min_score
+        ).or_(
+            f"deadline.gte.{today},"
+            f"and(deadline.is.null,publication_date.gte.{today - timedelta(days=60)})",
+            reference_table="tenders",
+        )
+        if platform:
+            query = query.eq("tenders.platform", platform)
+        if search:
+            query = query.ilike("tenders.title", f"%{search}%")
+        rows = query.order("score", desc=True).order("scored_at", desc=True).order(
+            "tender_id"
+        ).range(offset, offset + limit - 1).execute().data
+        tenders = [
+            {
+                **r["tenders"],
+                "score": r["score"],
+                "matched_keywords": r["matched_keywords"] or [],
+            }
+            for r in rows
+        ]
+    else:
+        query = client.table("tenders").select(columns)
+        if platform:
+            query = query.eq("platform", platform)
+        if search:
+            query = query.ilike("title", f"%{search}%")
+        rows = query.order("created_at", desc=True).range(
+            offset, offset + limit - 1
+        ).execute().data
+        tenders = [{**r, "score": None, "matched_keywords": []} for r in rows]
 
     if not tenders:
         return []
 
-    tender_ids = [t["id"] for t in tenders]
-
-    # Get scores for this profile
-    scores_map = {}
-    keywords_map = {}
-    if profile_id:
-        scores_result = client.table("tender_scores").select(
-            "tender_id, score, matched_keywords"
-        ).eq("profile_id", profile_id).in_("tender_id", tender_ids).execute()
-        for s in scores_result.data:
-            scores_map[s["tender_id"]] = s["score"]
-            keywords_map[s["tender_id"]] = s["matched_keywords"] or []
-
-    # Get user's status for each tender
-    status_result = client.table("tender_status").select(
-        "tender_id, status"
-    ).eq("user_id", user_id).in_("tender_id", tender_ids).execute()
+    status_result = client.table("tender_status").select("tender_id, status").eq(
+        "user_id", user_id
+    ).in_("tender_id", [t["id"] for t in tenders]).execute()
     status_map = {s["tender_id"]: s["status"] for s in status_result.data}
 
-    # Merge and filter by min_score
-    result = []
-    for t in tenders:
-        tid = t["id"]
-        score = scores_map.get(tid)
-        if profile_id and score is not None and score < min_score:
-            continue
-        result.append({
-            **t,
-            "score": score,
-            "matched_keywords": keywords_map.get(tid, []),
-            "status": status_map.get(tid),
-        })
-
-    # Sort by score descending if profile given
-    if profile_id:
-        result.sort(key=lambda x: (x["score"] or 0), reverse=True)
-
-    return result
+    return [{**t, "status": status_map.get(t["id"])} for t in tenders]
 
 
 @router.get("/{tender_id}")

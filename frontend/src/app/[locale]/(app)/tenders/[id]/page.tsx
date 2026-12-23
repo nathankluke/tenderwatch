@@ -58,10 +58,10 @@ export default function TenderDetailPage() {
     : null
 
   return (
-    <div className="max-w-3xl mx-auto space-y-4">
+    <div className="max-w-3xl mx-auto space-y-4 py-6 px-4">
       {/* Back */}
       <button
-        onClick={() => router.back()}
+        onClick={() => router.push(`/${locale}/dashboard`)}
         className="inline-flex items-center gap-1 text-sm text-gray-500 hover:text-gray-900"
       >
         ← {locale === 'de' ? 'Zurück' : 'Back'}

@@ -11,22 +11,15 @@ from .base import BaseScraper, Tender
 
 logger = logging.getLogger(__name__)
 
-# CPV-Codes aus dem Suchprofil
+# CPV codes focused on construction management / supervision / project controls
 PRIMARY_CPV = [
     "71540000",  # Construction management services
     "71521000",  # Construction supervision services
-    "79421000",  # Project management services
-    "71311300",  # Infrastructure consultancy
-    "79411000",  # Management consulting
-]
-
-SECONDARY_CPV = [
-    "71300000",  # Engineering services
-    "71530000",  # Construction consultancy services
-    "79000000",  # Business services
     "71541000",  # Bauverwaltungsdienstleistungen
     "71520000",  # Bauaufsicht
 ]
+
+MAX_KEYWORDS = 8
 
 
 class TEDScraper(BaseScraper):
@@ -41,6 +34,7 @@ class TEDScraper(BaseScraper):
         "publication-date",
         "classification-cpv",
         "deadline-receipt-tender-date-lot",
+        "deadline-receipt-request-date-lot",
         "description-lot",
         "estimated-value-lot",
     ]
@@ -70,7 +64,7 @@ class TEDScraper(BaseScraper):
 
         # Strategie 2: Suche nach Keywords in Titel/Beschreibung
         if keywords:
-            for kw in keywords[:8]:
+            for kw in keywords[:MAX_KEYWORDS]:
                 results = self._search_keyword(kw, days_back)
                 all_tenders.extend(results)
 
@@ -124,9 +118,10 @@ class TEDScraper(BaseScraper):
     def _execute_search(self, query: str, label: str) -> list[Tender]:
         """Führt eine TED-Suche aus und gibt Tender-Objekte zurück."""
         payload = {
-            "query": query,
+            # TED returns oldest first by default, which would cut off new notices
+            "query": f"{query} SORT BY publication-date DESC",
             "fields": self.RESULT_FIELDS,
-            "limit": 50,
+            "limit": 100,
             "page": 1,
         }
 
@@ -174,7 +169,11 @@ class TEDScraper(BaseScraper):
 
         pub_date = self.parse_date(notice.get("publication-date", ""))
 
-        deadlines = notice.get("deadline-receipt-tender-date-lot", [])
+        # Two-stage procedures only have a deadline for requests to participate
+        deadlines = (
+            notice.get("deadline-receipt-tender-date-lot")
+            or notice.get("deadline-receipt-request-date-lot")
+        )
         deadline = ""
         if deadlines and isinstance(deadlines, list):
             valid = [d for d in deadlines if d and d != "-"]

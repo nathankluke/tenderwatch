@@ -9,7 +9,7 @@ Wants=tenderwatch-api.service
 [Service]
 Type=simple
 User=tenderwatch
-WorkingDirectory=/opt/tenderwatch-saas/backend
+WorkingDirectory=/opt/tenderwatch-saas/repo/backend
 EnvironmentFile=/opt/tenderwatch-saas/backend/.env
 
 ExecStart=/opt/tenderwatch-saas/venv/bin/python scheduler.py

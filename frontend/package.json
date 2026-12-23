@@ -11,7 +11,7 @@
   "dependencies": {
     "@supabase/ssr": "^0.4.0",
     "@supabase/supabase-js": "^2.43.5",
-    "next": "15.2.6",
+    "next": "15.2.9",
     "next-intl": "^3.17.2",
     "react": "19.0.1",
     "react-dom": "19.0.1"
@@ -22,7 +22,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "15.2.6",
+    "eslint-config-next": "15.2.9",
     "tailwindcss": "^4",
     "typescript": "5.9.3"
   }

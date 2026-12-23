@@ -3,15 +3,18 @@ Internal endpoints – protected by X-Service-Key header, NOT user JWT.
 Called by the APScheduler process on the same machine.
 """
 
+import asyncio
+import logging
 import os
 from fastapi import APIRouter, Header, HTTPException, BackgroundTasks
 
 router = APIRouter()
-SERVICE_KEY = os.getenv("INTERNAL_SERVICE_SECRET", "change-me-in-production")
+logger = logging.getLogger("pipeline")
+SERVICE_KEY = os.getenv("INTERNAL_SERVICE_SECRET", "")
 
 
 def _verify_key(x_service_key: str = Header(...)):
-    if x_service_key != SERVICE_KEY:
+    if not SERVICE_KEY or x_service_key != SERVICE_KEY:
         raise HTTPException(403, "Forbidden")
 
 
@@ -26,25 +29,38 @@ async def run_scrapers(
     return {"status": "started"}
 
 
-async def _run_pipeline(profile_id: str = None):
-    """Full pipeline: scrape → score → email. Runs in background."""
+def _run_pipeline(profile_id: str = None):
+    # Sync on purpose: FastAPI then runs it in a thread, so the blocking
+    # scraper/Claude calls don't freeze the API for other users.
+    asyncio.run(_pipeline(profile_id))
+
+
+async def _pipeline(profile_id: str = None):
+    """Scrape and score one profile (manual scan) or all profiles plus digest (daily run)."""
+    from db.supabase_client import get_client
     from services.scraper_runner import run_all_scrapers
     from services.scoring_service import score_new_tenders
     from services.email_service import send_digests
 
-    import logging
-    logger = logging.getLogger("pipeline")
     logger.info(f"Pipeline gestartet (profile_id={profile_id})")
 
-    try:
-        new_tender_ids = await run_all_scrapers(profile_id=profile_id)
-        logger.info(f"Scraping: {len(new_tender_ids)} neue Ausschreibungen")
+    if profile_id:
+        profile_ids = [profile_id]
+    else:
+        profiles = get_client().table("profiles").select("id").execute()
+        profile_ids = [p["id"] for p in profiles.data]
 
-        await score_new_tenders(new_tender_ids)
-        logger.info("Scoring abgeschlossen")
+    for pid in profile_ids:
+        try:
+            tender_ids = await run_all_scrapers(profile_id=pid)
+            await score_new_tenders(tender_ids, pid)
+        except Exception as e:
+            logger.error(f"Pipeline Fehler (Profil {pid}): {e}")
 
-        await send_digests()
-        logger.info("E-Mail Digest versendet")
+    if not profile_id:
+        try:
+            await send_digests()
+        except Exception as e:
+            logger.error(f"E-Mail Fehler: {e}")
 
-    except Exception as e:
-        logger.error(f"Pipeline Fehler: {e}")
+    logger.info("Pipeline abgeschlossen")

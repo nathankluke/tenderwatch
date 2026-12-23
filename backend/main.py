@@ -3,6 +3,7 @@ TenderWatch SaaS – FastAPI Backend
 Runs on Hetzner VPS, consumed by the Next.js frontend on Vercel.
 """
 
+import logging
 import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,6 +12,8 @@ from dotenv import load_dotenv
 from routers import profiles, keywords, tenders, dashboard, uploads, internal, email_recipients
 
 load_dotenv()
+logging.basicConfig(level=logging.INFO)
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 app = FastAPI(title="TenderWatch API", version="1.0.0")
 

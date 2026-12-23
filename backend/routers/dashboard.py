@@ -1,12 +1,9 @@
-import os
-import logging
 from fastapi import APIRouter, Depends, Query, BackgroundTasks, HTTPException
 from typing import Optional
 from middleware.auth import get_user_id
 from db.supabase_client import get_client
 
 router = APIRouter()
-logger = logging.getLogger("dashboard")
 
 
 @router.get("")
@@ -117,40 +114,16 @@ async def get_dashboard(
 @router.post("/scan")
 async def trigger_scan(
     background_tasks: BackgroundTasks,
-    profile_id: Optional[str] = Query(None),
+    profile_id: str = Query(...),
     user_id: str = Depends(get_user_id),
 ):
-    """User-facing manual scan trigger."""
-    service_key = os.getenv("INTERNAL_SERVICE_SECRET", "change-me-in-production")
-    try:
-        import httpx
-        params = {}
-        if profile_id:
-            params["profile_id"] = profile_id
-        async with httpx.AsyncClient() as http_client:
-            resp = await http_client.post(
-                "http://127.0.0.1:8000/internal/run-scrapers",
-                headers={"X-Service-Key": service_key},
-                params=params,
-                timeout=10,
-            )
-            resp.raise_for_status()
-            return {"status": "started"}
-    except ImportError:
-        # httpx not installed, try running pipeline directly in background
-        logger.warning("httpx not installed, running pipeline directly")
-        try:
-            from routers.internal import _run_pipeline
-            background_tasks.add_task(_run_pipeline, profile_id=profile_id)
-            return {"status": "started"}
-        except Exception as e:
-            raise HTTPException(500, f"Scan konnte nicht gestartet werden: {e}")
-    except Exception as e:
-        logger.error(f"Scan trigger failed: {e}")
-        # Fallback: try running pipeline directly
-        try:
-            from routers.internal import _run_pipeline
-            background_tasks.add_task(_run_pipeline, profile_id=profile_id)
-            return {"status": "started"}
-        except Exception as e2:
-            raise HTTPException(500, f"Scan konnte nicht gestartet werden: {e2}")
+    """User-facing manual scan of one of the user's own profiles."""
+    profile = get_client().table("profiles").select("id").eq("id", profile_id).eq(
+        "user_id", user_id
+    ).execute()
+    if not profile.data:
+        raise HTTPException(404, "Profil nicht gefunden")
+
+    from routers.internal import _run_pipeline
+    background_tasks.add_task(_run_pipeline, profile_id=profile_id)
+    return {"status": "started"}

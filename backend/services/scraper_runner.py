@@ -14,40 +14,42 @@ from scraper import ALL_SCRAPERS
 logger = logging.getLogger(__name__)
 
 
-def _load_profile_keywords(profile_id: str) -> list[str]:
-    """Load approved keywords for a specific profile."""
-    try:
-        client = get_client()
-        result = client.table("keywords").select("keyword").eq(
-            "profile_id", profile_id
-        ).eq("approved", True).limit(20).execute()
-        words = [r["keyword"] for r in result.data if r.get("keyword")]
-        if words:
-            logger.info(f"Profile {profile_id}: {len(words)} Keywords geladen: {words}")
-            return words
-    except Exception as e:
-        logger.error(f"Keywords laden fehlgeschlagen: {e}")
-    return []
+def _load_profile_keywords(profile_id: str) -> tuple[list[str], list[str]]:
+    """Returns (search terms with service keywords first, buyer names)."""
+    result = get_client().table("keywords").select("keyword, category").eq(
+        "profile_id", profile_id
+    ).eq("approved", True).order("created_at").execute()
+
+    by_category = {"leistung": [], "allgemein": [], "firma": []}
+    for row in result.data:
+        by_category.get(row["category"], by_category["allgemein"]).append(
+            row["keyword"].replace('"', "")
+        )
+    return by_category["leistung"] + by_category["allgemein"], by_category["firma"]
 
 
-def _load_profile_buyers(profile_id: str) -> list[str]:
-    """Load buyer/Auftraggeber names for a profile."""
-    try:
-        client = get_client()
-        result = client.table("profiles").select("buyers").eq(
-            "id", profile_id
-        ).limit(1).execute()
-        if result.data and result.data[0].get("buyers"):
-            buyers = result.data[0]["buyers"]
-            if isinstance(buyers, str):
-                import json
-                buyers = json.loads(buyers)
-            if isinstance(buyers, list):
-                logger.info(f"Profile {profile_id}: Auftraggeber: {buyers}")
-                return buyers
-    except Exception as e:
-        logger.warning(f"Auftraggeber laden fehlgeschlagen: {e}")
-    return []
+def _dedupe_key(title: str, client: str | None) -> tuple[str, str]:
+    return title.strip().lower(), (client or "").strip().lower()
+
+
+def _save_tender(client, data: dict) -> str | None:
+    """Stores a tender; a republished notice updates the existing row instead of adding one."""
+    query = client.table("tenders").select("id, external_id, publication_date").eq(
+        "platform", data["platform"]
+    ).eq("title", data["title"])
+    query = query.eq("client", data["client"]) if data["client"] else query.is_("client", "null")
+    existing = query.execute().data
+
+    if existing and all(r["external_id"] != data["external_id"] for r in existing):
+        latest = max(existing, key=lambda r: r["publication_date"] or "")
+        if (data["publication_date"] or "") > (latest["publication_date"] or ""):
+            client.table("tenders").update(data).eq("id", latest["id"]).execute()
+        return latest["id"]
+
+    result = client.table("tenders").upsert(
+        data, on_conflict="external_id,platform"
+    ).execute()
+    return result.data[0]["id"] if result.data else None
 
 
 def _load_scraper_config() -> dict:
@@ -69,23 +71,24 @@ async def run_all_scrapers(profile_id: str = None) -> list[str]:
     """
     Runs all scrapers with profile-specific keywords.
     Upserts tenders into Supabase and links them to the profile.
-    Returns list of newly inserted Supabase tender UUIDs.
+    Returns the UUIDs of all tenders found (new and already known).
     """
     client = get_client()
     new_ids = []
     config = _load_scraper_config()
 
     # Load keywords for this profile
-    keywords = []
+    keywords, buyers = [], []
     if profile_id:
-        keywords = _load_profile_keywords(profile_id)
+        keywords, buyers = _load_profile_keywords(profile_id)
 
-    if not keywords:
+    if not keywords and not buyers:
         logger.warning("Keine Keywords gefunden — Scraper übersprungen.")
         return []
 
     # Pass keywords into config so scrapers can use them
     config["keywords"] = keywords
+    config["buyers"] = buyers
 
     for ScraperClass in ALL_SCRAPERS:
         platform_name = getattr(ScraperClass, 'PLATFORM_NAME', ScraperClass.__name__)
@@ -98,9 +101,16 @@ async def run_all_scrapers(profile_id: str = None) -> list[str]:
 
         try:
             scraper = ScraperClass(config=config)
-            # Pass keywords directly to fetch
             tenders = scraper.fetch(keywords=keywords)
             logger.info(f"{platform_name}: {len(tenders)} gefunden")
+
+            # Newest first, so a republished notice wins over its older version
+            tenders.sort(key=lambda t: t.publication_date or "", reverse=True)
+            unique = {}
+            for t in tenders:
+                unique.setdefault(_dedupe_key(t.title, t.client), t)
+            tenders = list(unique.values())
+            logger.info(f"{platform_name}: {len(tenders)} nach Deduplizierung")
 
             platform_new = 0
             for t in tenders:
@@ -121,13 +131,9 @@ async def run_all_scrapers(profile_id: str = None) -> list[str]:
                     "pdf_url":          getattr(t, 'pdf_url', None) or None,
                 }
 
-                result = client.table("tenders").upsert(
-                    tender_data,
-                    on_conflict="external_id,platform",
-                ).execute()
+                tender_uuid = _save_tender(client, tender_data)
 
-                if result.data:
-                    tender_uuid = result.data[0]["id"]
+                if tender_uuid:
                     new_ids.append(tender_uuid)
                     platform_new += 1
 
@@ -156,7 +162,7 @@ async def run_all_scrapers(profile_id: str = None) -> list[str]:
                 "finished_at":   "now()",
             }).eq("id", run_id).execute()
 
-    logger.info(f"Scraping gesamt: {len(new_ids)} neue Ausschreibungen")
+    logger.info(f"Scraping gesamt: {len(new_ids)} Ausschreibungen")
     return new_ids
 
 
