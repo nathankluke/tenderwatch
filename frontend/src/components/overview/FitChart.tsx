@@ -60,14 +60,14 @@ export default function FitChart({
       <svg viewBox="0 0 326 330" className="w-full">
         {[0, 1, 2].map(p => (
           <g key={p}>
-            <rect x={30 + p * COLUMN} y={12} width={COLUMN - 4} height={300} rx={6} fill="#f8fafc" />
-            <text x={28 + p * COLUMN + COLUMN / 2} y={326} textAnchor="middle" fontSize={11} fill="#6b7280">
+            <rect x={30 + p * COLUMN} y={12} width={COLUMN - 4} height={300} rx={6} fill="var(--chart-area)" />
+            <text x={28 + p * COLUMN + COLUMN / 2} y={326} textAnchor="middle" fontSize={11} fill="var(--chart-text)">
               {PRIORITY_LABELS[p][de ? 'de' : 'en']}
             </text>
           </g>
         ))}
         {[4, 6, 8, 10].map(s => (
-          <text key={s} x={22} y={y(s * 10) + 4} textAnchor="end" fontSize={11} fill="#6b7280">{s}</text>
+          <text key={s} x={22} y={y(s * 10) + 4} textAnchor="end" fontSize={11} fill="var(--chart-text)">{s}</text>
         ))}
         {dots.map(({ t, cx, cy }) => (
           <circle
@@ -75,9 +75,9 @@ export default function FitChart({
             cx={cx}
             cy={cy}
             r={t.id === selectedId ? 7 : 4.5}
-            fill={hasChangeOrders(t) ? '#7c3aed' : '#0d9488'}
+            fill={hasChangeOrders(t) ? 'var(--chart-orders)' : 'var(--chart-other)'}
             fillOpacity={visibleIds.has(t.id) ? 0.9 : 0.18}
-            stroke={t.id === selectedId ? '#111827' : 'none'}
+            stroke={t.id === selectedId ? 'var(--chart-selected)' : 'none'}
             strokeWidth={2}
             role="button"
             tabIndex={0}

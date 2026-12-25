@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { createClient } from '@/lib/supabase/client'
 import LanguageToggle from './LanguageToggle'
+import ThemeToggle from './ThemeToggle'
 
 export default function TopBar({
   locale,
@@ -29,6 +30,7 @@ export default function TopBar({
 
       {/* Right: language toggle + user */}
       <div className="flex items-center gap-4">
+        <ThemeToggle locale={locale} />
         <LanguageToggle locale={locale} />
         <span className="text-sm text-gray-500 hidden sm:block">{userEmail}</span>
         <button

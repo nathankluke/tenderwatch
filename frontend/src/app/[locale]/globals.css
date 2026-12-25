@@ -4,7 +4,72 @@
   --navy:   #1e3a5f;
   --navy-light: #2d5282;
   --accent: #3b82f6;
+
+  --score-high-bg: #dcfce7;  --score-high: #15803d;
+  --score-mid-bg: #fef9c3;   --score-mid: #a16207;
+  --score-low-bg: #f1f5f9;   --score-low: #475569;
+  --score-none-bg: #f8fafc;  --score-none: #64748b;
+
+  --map-paused: #e5e7eb;     --map-paused-text: #6b7280;
+  --map-normal: #bfdbfe;     --map-normal-text: #1e3a8a;
+  --map-preferred: #1d4ed8;  --map-preferred-text: #ffffff;
+  --map-line: #ffffff;
+  --chart-area: #f8fafc;     --chart-text: #6b7280;
+  --chart-orders: #7c3aed;   --chart-other: #0d9488;
+  --chart-selected: #111827;
 }
+
+/* Dark mode turns the gray scale around, so the utilities used everywhere keep working */
+.dark {
+  color-scheme: dark;
+
+  --color-gray-50: #0f172a;
+  --color-gray-100: #263245;
+  --color-gray-200: #334155;
+  --color-gray-300: #475569;
+  --color-gray-400: #8a99ae;
+  --color-gray-500: #9fadc0;
+  --color-gray-600: #b8c4d3;
+  --color-gray-700: #d0d9e4;
+  --color-gray-800: #e2e8f0;
+  --color-gray-900: #f1f5f9;
+
+  --color-blue-50: #17294d;
+  --color-blue-100: #1e3a6e;
+  --color-green-50: #0d2b1c;
+  --color-green-100: #14402a;
+  --color-green-200: #1d5a3b;
+  --color-amber-50: #33260b;
+  --color-amber-100: #473510;
+  --color-amber-200: #6b5018;
+  --color-red-50: #3a1618;
+  --color-red-100: #4d1c1f;
+  --color-red-200: #6e282c;
+
+  --score-high-bg: #14402a;  --score-high: #86efac;
+  --score-mid-bg: #473510;   --score-mid: #fcd34d;
+  --score-low-bg: #263245;   --score-low: #cbd5e1;
+  --score-none-bg: #1e293b;  --score-none: #94a3b8;
+
+  --map-paused: #2b374a;     --map-paused-text: #9fadc0;
+  --map-normal: #28508f;     --map-normal-text: #dbeafe;
+  --map-preferred: #7cb0ff;  --map-preferred-text: #0f172a;
+  --map-line: #172033;
+  --chart-area: #1e293b;     --chart-text: #9fadc0;
+  --chart-orders: #a78bfa;   --chart-other: #2dd4bf;
+  --chart-selected: #f8fafc;
+}
+
+/* White is a surface as a background but stays white as text; colored text gets lighter */
+.dark .bg-white { background-color: #172033; }
+.dark .bg-blue-200 { background-color: #28508f; }
+.dark :is(.text-blue-600, .text-blue-700, .text-blue-800, .hover\:text-blue-600:hover, .hover\:text-blue-700:hover) { color: #93c5fd; }
+.dark :is(.text-green-700, .text-green-800, .hover\:text-green-600:hover) { color: #86efac; }
+.dark :is(.text-amber-700, .text-amber-800, .hover\:text-amber-600:hover) { color: #fcd34d; }
+.dark :is(.text-red-600, .text-red-700) { color: #fca5a5; }
+.dark .text-violet-700 { color: #c4b5fd; }
+.dark .bg-violet-600 { background-color: var(--chart-orders); }
+.dark .bg-teal-600 { background-color: var(--chart-other); }
 
 body {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -12,5 +77,5 @@ body {
 
 /* Scrollbar */
 ::-webkit-scrollbar { width: 6px; }
-::-webkit-scrollbar-track { background: #f1f5f9; }
-::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+::-webkit-scrollbar-track { background: var(--color-gray-100); }
+::-webkit-scrollbar-thumb { background: var(--color-gray-300); border-radius: 3px; }

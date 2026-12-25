@@ -6,8 +6,8 @@ import type { Priority, RankedTender } from '@/lib/api'
 import { ABROAD, PRIORITY_LABELS, statesOf } from '@/lib/focus'
 import { STATES } from '@/lib/states'
 
-const FILL = ['#e5e7eb', '#bfdbfe', '#1d4ed8']
-const TEXT = ['#6b7280', '#1e3a8a', '#ffffff']
+const FILL = ['var(--map-paused)', 'var(--map-normal)', 'var(--map-preferred)']
+const TEXT = ['var(--map-paused-text)', 'var(--map-normal-text)', 'var(--map-preferred-text)']
 
 export default function RegionMap({
   tenders,
@@ -60,7 +60,7 @@ export default function RegionMap({
             key={id}
             d={s.path}
             fill={FILL[priority(id)]}
-            stroke="#ffffff"
+            stroke="var(--map-line)"
             strokeWidth={1.5}
             role="button"
             tabIndex={0}

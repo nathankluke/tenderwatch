@@ -6,16 +6,6 @@ import { useLocale, useTranslations } from 'next-intl'
 import ScoreBadge from '@/components/ui/ScoreBadge'
 import { api, type Tender } from '@/lib/api'
 
-const PLATFORM_COLORS: Record<string, string> = {
-  'TED Europa':     '#dbeafe',
-  'Mercell':        '#ede9fe',
-  'evergabe-online':'#dcfce7',
-  'service.bund.de':'#fef9c3',
-  'DTVP':           '#fee2e2',
-  'Subreport ELVIS':'#fce7f3',
-  'vergabe24':      '#e0f2fe',
-}
-
 const STATUS_LABELS: Record<string, { de: string; en: string }> = {
   interested: { de: 'Interessant', en: 'Interested' },
   working_on: { de: 'In Bearbeitung', en: 'Working On' },
@@ -58,7 +48,6 @@ export default function TenderCard({
     }
   }
 
-  const platformColor = PLATFORM_COLORS[tender.platform] ?? '#f1f5f9'
   const deadline = tender.deadline
     ? new Date(tender.deadline).toLocaleDateString(locale === 'de' ? 'de-DE' : 'en-GB')
     : null
@@ -83,8 +72,7 @@ export default function TenderCard({
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 mb-1.5 flex-wrap">
             <span
-              className="inline-block px-2 py-0.5 rounded text-xs font-medium"
-              style={{ background: platformColor, color: '#374151' }}
+              className="inline-block px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800"
             >
               {tender.platform}
             </span>
