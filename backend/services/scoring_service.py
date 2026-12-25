@@ -2,12 +2,16 @@
 Scores tenders against a user profile using Claude, with keyword matching as fallback.
 """
 
+import asyncio
 import logging
+from datetime import date, timedelta
 from db.supabase_client import get_client
+from services.learning_service import format_examples, load_examples
 
 logger = logging.getLogger(__name__)
 
 CHUNK_SIZE = 100  # keeps the id list within URL length limits
+RESCORE_TOP = 60
 
 
 async def score_new_tenders(tender_ids: list[str], profile_id: str, rescore: bool = False):
@@ -19,9 +23,11 @@ async def score_new_tenders(tender_ids: list[str], profile_id: str, rescore: boo
     from processor.ai_processor import keyword_score, ai_process_tender
     from scraper.base import Tender
 
-    profile = client.table("profiles").select("user_id").eq(
+    profile = client.table("profiles").select("user_id, search_profile").eq(
         "id", profile_id
     ).single().execute().data
+
+    examples = load_examples(profile_id)
 
     kw_result = client.table("keywords").select("keyword, category").eq(
         "profile_id", profile_id
@@ -48,8 +54,8 @@ async def score_new_tenders(tender_ids: list[str], profile_id: str, rescore: boo
             ).in_("tender_id", chunk).execute().data
         }
 
-    # Only Claude writes summaries, so a missing one means its scoring failed: retry.
-    pending = [t for t in tenders if rescore or t["id"] not in scored or not t.get("summary")]
+    # Only Claude writes the analysis, so a missing one means it has not succeeded yet
+    pending = [t for t in tenders if rescore or t["id"] not in scored or not t.get("analysis")]
     ai_failures = 0
 
     for row in pending:
@@ -61,12 +67,15 @@ async def score_new_tenders(tender_ids: list[str], profile_id: str, rescore: boo
             description=row.get("description") or "",
         )
         score, matched = keyword_score(t, keywords_dict, priority_clients)
+        values = {"score": score, "rank": score * 10}
 
-        result = ai_process_tender(t)
-        if result["summary"]:
-            score = result["score"]
+        result = ai_process_tender(
+            t, profile["search_profile"], format_examples(examples, skip_tender_id=row["id"])
+        )
+        if result:
+            values = {k: result[k] for k in ("score", "rank", "reason")}
             client.table("tenders").update(
-                {"summary": result["summary"]}
+                {"summary": result["summary"], "analysis": result["analysis"]}
             ).eq("id", row["id"]).execute()
         else:
             ai_failures += 1
@@ -77,11 +86,31 @@ async def score_new_tenders(tender_ids: list[str], profile_id: str, rescore: boo
             "tender_id":        row["id"],
             "profile_id":       profile_id,
             "user_id":          profile["user_id"],
-            "score":            score,
             "matched_keywords": matched,
+            **values,
         }, on_conflict="tender_id,profile_id").execute()
 
     logger.info(
         f"Scoring Profil {profile_id}: {len(pending)} bewertet, "
         f"{len(tenders) - len(pending)} bereits bekannt, {ai_failures} ohne KI-Bewertung"
+    )
+
+
+def rescore_top(profile_id: str):
+    """Applies a changed search profile to the best open tenders."""
+    rows = open_scores(profile_id, "tender_id").order(
+        "rank", desc=True
+    ).limit(RESCORE_TOP).execute().data
+    asyncio.run(score_new_tenders([r["tender_id"] for r in rows], profile_id, rescore=True))
+
+
+def open_scores(profile_id: str, columns: str, tender_columns: str = "id"):
+    """Query for a profile's scores of tenders that can still be bid on."""
+    today = date.today()
+    return get_client().table("tender_scores").select(
+        f"{columns}, tenders!inner({tender_columns})"
+    ).eq("profile_id", profile_id).or_(
+        f"deadline.gte.{today},"
+        f"and(deadline.is.null,publication_date.gte.{today - timedelta(days=60)})",
+        reference_table="tenders",
     )

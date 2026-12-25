@@ -12,6 +12,7 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
 from db.supabase_client import get_client
+from services.regions import in_focus, sort_value
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +26,7 @@ async def send_digests():
 
     # Get all profiles with email enabled + user email
     profiles_result = client.table("profiles").select(
-        "id, name, user_id, daily_email_enabled"
+        "id, name, user_id, region_priority, show_change_orders"
     ).eq("daily_email_enabled", True).execute()
 
     for profile in profiles_result.data:
@@ -36,7 +37,7 @@ async def send_digests():
             if not email:
                 continue
 
-            tenders = _get_todays_tenders(profile["id"])
+            tenders = _get_todays_tenders(profile)
             if not tenders:
                 logger.info(f"Keine Ausschreibungen für {profile['name']} – kein E-Mail")
                 continue
@@ -59,25 +60,32 @@ async def send_digests():
             logger.error(f"Digest Fehler für Profil {profile['id']}: {e}")
 
 
-def _get_todays_tenders(profile_id: str, min_score: int = 3, limit: int = 25) -> list:
+def _get_todays_tenders(profile: dict, min_score: int = 5, limit: int = 25) -> list:
+    """New tenders of the last day that match the profile's current focus, best first."""
     client = get_client()
     grenze = (datetime.now() - timedelta(days=1)).isoformat()
 
-    scores_result = client.table("tender_scores").select(
-        "tender_id, score, matched_keywords, tenders(*)"
-    ).eq("profile_id", profile_id).gte("score", min_score).gte(
+    scores = client.table("tender_scores").select(
+        "score, rank, matched_keywords, tenders(*)"
+    ).eq("profile_id", profile["id"]).gte("score", min_score).gte(
         "scored_at", grenze
-    ).order("score", desc=True).limit(limit).execute()
+    ).execute().data
+    ratings = {r["tender_id"]: r["rating"] for r in client.table("tender_ratings").select(
+        "tender_id, rating"
+    ).eq("profile_id", profile["id"]).execute().data}
 
-    results = []
-    for row in scores_result.data:
-        if row.get("tenders"):
-            results.append({
-                **row["tenders"],
-                "score": row["score"],
-                "matched_keywords": row["matched_keywords"] or [],
-            })
-    return results
+    rows = [
+        {
+            **s["tenders"],
+            "score": s["score"],
+            "rank": s["rank"],
+            "matched_keywords": s["matched_keywords"] or [],
+            "rating": ratings.get(s["tenders"]["id"]),
+        }
+        for s in scores
+    ]
+    rows = [r for r in rows if in_focus(r, profile)]
+    return sorted(rows, key=lambda r: sort_value(r, profile), reverse=True)[:limit]
 
 
 def _score_color(score: int) -> str:

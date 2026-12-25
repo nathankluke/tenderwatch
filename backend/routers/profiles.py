@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from middleware.auth import get_user_id
 from db.supabase_client import get_client
 from models.schemas import ProfileCreate, ProfileUpdate
@@ -41,6 +41,7 @@ async def get_profile(profile_id: str, user_id: str = Depends(get_user_id)):
 async def update_profile(
     profile_id: str,
     body: ProfileUpdate,
+    background_tasks: BackgroundTasks,
     user_id: str = Depends(get_user_id),
 ):
     client = get_client()
@@ -48,10 +49,29 @@ async def update_profile(
     if not updates:
         raise HTTPException(400, "Keine Änderungen angegeben")
     updates["updated_at"] = "now()"
+    if "search_profile" in updates:
+        updates["learned_at"] = "now()"
     result = client.table("profiles").update(updates).eq("id", profile_id).eq(
         "user_id", user_id
     ).execute()
+    if not result.data:
+        raise HTTPException(404, "Profil nicht gefunden")
+    if "search_profile" in updates:
+        from services.scoring_service import rescore_top
+        background_tasks.add_task(rescore_top, profile_id)
     return result.data[0]
+
+
+@router.post("/{profile_id}/learn")
+def learn(profile_id: str, user_id: str = Depends(get_user_id)):
+    """Proposes a search profile from the ratings; the user reviews and saves it."""
+    profile = get_client().table("profiles").select("*").eq("id", profile_id).eq(
+        "user_id", user_id
+    ).execute().data
+    if not profile:
+        raise HTTPException(404, "Profil nicht gefunden")
+    from services.learning_service import propose_search_profile
+    return {"proposal": propose_search_profile(profile[0])}
 
 
 @router.delete("/{profile_id}", status_code=204)

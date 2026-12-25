@@ -6,7 +6,9 @@ No API key required for search.
 """
 
 import logging
+from datetime import date
 
+from services.regions import to_region
 from .base import BaseScraper, Tender
 
 logger = logging.getLogger(__name__)
@@ -36,7 +38,17 @@ class TEDScraper(BaseScraper):
         "deadline-receipt-tender-date-lot",
         "deadline-receipt-request-date-lot",
         "description-lot",
+        "description-proc",
+        "title-lot",
         "estimated-value-lot",
+        "estimated-value-proc",
+        "framework-maximum-value-lot",
+        "contract-duration-period-lot",
+        "contract-duration-start-date-lot",
+        "contract-duration-end-date-lot",
+        "place-of-performance-subdiv-lot",
+        "place-of-performance-country-lot",
+        "place-of-performance-city-lot",
     ]
 
     def __init__(self, config: dict | None = None):
@@ -161,7 +173,10 @@ class TEDScraper(BaseScraper):
             return None
 
         client = self._get_text(notice.get("buyer-name", {}))
-        description = self._get_text(notice.get("description-lot", {}))
+        description = " | ".join(dict.fromkeys(
+            self._get_texts(notice.get("description-proc"))
+            + self._get_texts(notice.get("description-lot"))
+        ))
 
         cpv_list = notice.get("classification-cpv", [])
         if isinstance(cpv_list, str):
@@ -179,14 +194,6 @@ class TEDScraper(BaseScraper):
             valid = [d for d in deadlines if d and d != "-"]
             if valid:
                 deadline = self.parse_date(valid[0])
-
-        # Estimated value
-        est_values = notice.get("estimated-value-lot", [])
-        estimated_value = ""
-        if est_values and isinstance(est_values, list):
-            valid = [v for v in est_values if v and v != "-"]
-            if valid:
-                estimated_value = str(valid[0])
 
         # Links
         detail_url = f"https://ted.europa.eu/de/notice/-/detail/{pub_number}"
@@ -214,14 +221,66 @@ class TEDScraper(BaseScraper):
             platform=self.PLATFORM_NAME,
             title=self.clean_text(title),
             client=self.clean_text(client),
-            description=self.clean_text(description)[:3000],
+            description=self.clean_text(description)[:6000],
             publication_date=pub_date,
             deadline=deadline,
             detail_url=detail_url,
             pdf_url=pdf_url,
             country="DE",
             cpv_codes=cpv_list,
+            facts=self._parse_facts(notice),
         )
+
+    @classmethod
+    def _parse_facts(cls, notice: dict) -> dict:
+        """Location, duration and value as TED states them; keys without data are left out."""
+        def values(field: str) -> list:
+            v = notice.get(field) or []
+            return v if isinstance(v, list) else [v]
+
+        codes = (
+            values("place-of-performance-subdiv-lot")
+            or values("place-of-performance-country-lot")
+            or values("buyer-country")
+        )
+        starts = sorted(d[:10] for d in values("contract-duration-start-date-lot"))
+        ends = sorted(d[:10] for d in values("contract-duration-end-date-lot"))
+
+        per_month = {"DAY": 1 / 30, "WEEK": 7 / 30, "MONTH": 1, "YEAR": 12}
+        periods = [
+            float(p["value"]) * per_month[p["unit"]]
+            for p in values("contract-duration-period-lot")
+            if p.get("unit") in per_month
+        ]
+        months = max(periods, default=0)
+        if not months and starts and ends:
+            months = (date.fromisoformat(ends[-1]) - date.fromisoformat(starts[0])).days / 30.4
+
+        # Buyers who don't want to name a value enter a symbolic one such as 1 EUR
+        value = 0
+        for field in ("estimated-value-proc", "estimated-value-lot", "framework-maximum-value-lot"):
+            total = sum(float(v) for v in values(field))
+            if total >= 1000:
+                value = total
+                break
+
+        facts = {
+            "regions": list(dict.fromkeys(to_region(c) for c in codes)),
+            "city": next(iter(cls._get_texts(notice.get("place-of-performance-city-lot"))), ""),
+            "start": starts[0] if starts else "",
+            "months": round(months),
+            "value": round(value),
+            "lots": len(cls._get_texts(notice.get("title-lot"), unique=False)),
+        }
+        return {k: v for k, v in facts.items() if v}
+
+    @staticmethod
+    def _get_texts(obj, unique: bool = True) -> list[str]:
+        """All texts of a multilingual field in one language, German first."""
+        if isinstance(obj, dict):
+            obj = obj.get("deu") or obj.get("eng") or next(iter(obj.values()), [])
+        texts = [obj] if isinstance(obj, str) else list(obj or [])
+        return list(dict.fromkeys(texts)) if unique else texts
 
     @staticmethod
     def _get_text(obj) -> str:

@@ -126,9 +126,10 @@ async def run_all_scrapers(profile_id: str = None) -> list[str]:
                     "client":           getattr(t, 'client', getattr(t, 'auftraggeber', None)) or None,
                     "deadline":         _safe_date(getattr(t, 'deadline', getattr(t, 'frist', None))),
                     "publication_date": _safe_date(getattr(t, 'publication_date', getattr(t, 'veroeffentlicht', None))),
-                    "description":      (getattr(t, 'description', getattr(t, 'beschreibung', None)) or '')[:3000],
+                    "description":      (getattr(t, 'description', getattr(t, 'beschreibung', None)) or '')[:6000],
                     "url":              getattr(t, 'detail_url', getattr(t, 'url', None)) or None,
                     "pdf_url":          getattr(t, 'pdf_url', None) or None,
+                    "facts":            t.facts,
                 }
 
                 tender_uuid = _save_tender(client, tender_data)

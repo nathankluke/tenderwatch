@@ -9,6 +9,7 @@ interface ProfileContextType {
   setActiveProfileId: (id: string) => void
   createProfile: (name: string) => Promise<Profile>
   renameProfile: (id: string, name: string) => Promise<void>
+  updateProfile: (id: string, changes: Partial<Profile>) => Promise<void>
   deleteProfile: (id: string) => Promise<void>
   toggleEmail: (id: string) => Promise<void>
   loading: boolean
@@ -53,6 +54,13 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
     return p
   }, [])
 
+  const updateProfile = useCallback(async (id: string, changes: Partial<Profile>) => {
+    const apply = (values: Partial<Profile>) =>
+      setProfiles(prev => prev.map(p => p.id === id ? { ...p, ...values } : p))
+    apply(changes)
+    apply(await api.profiles.update(id, changes))
+  }, [])
+
   const renameProfile = useCallback(async (id: string, name: string) => {
     setError('')
     const updated = await api.profiles.update(id, { name })
@@ -83,11 +91,12 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
     setActiveProfileId,
     createProfile,
     renameProfile,
+    updateProfile,
     deleteProfile,
     toggleEmail,
     loading,
     error,
-  }), [profiles, activeProfileId, createProfile, renameProfile, deleteProfile, toggleEmail, loading, error])
+  }), [profiles, activeProfileId, createProfile, renameProfile, updateProfile, deleteProfile, toggleEmail, loading, error])
 
   return (
     <ProfileContext.Provider value={value}>

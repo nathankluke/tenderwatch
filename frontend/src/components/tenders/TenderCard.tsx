@@ -27,12 +27,10 @@ export default function TenderCard({
   tender,
   profileId,
   onStatusChange,
-  compact = false,
 }: {
   tender: Tender
   profileId?: string
   onStatusChange?: (id: string, status: string | null) => void
-  compact?: boolean
 }) {
   const t = useTranslations('tenders')
   const locale = useLocale()
@@ -66,41 +64,6 @@ export default function TenderCard({
     : null
 
   const statusLabel = status ? STATUS_LABELS[status] : null
-
-  // Compact mode for sidebar panels
-  if (compact) {
-    return (
-      <div className={`rounded-lg border p-2.5 transition-shadow hover:shadow-sm
-        ${status === 'working_on' ? 'border-blue-200 bg-blue-50/30' :
-          status === 'interested' ? 'border-amber-200 bg-amber-50/30' :
-          status === 'bid' ? 'border-green-200 bg-green-50/30' :
-          status === 'no_bid' ? 'border-gray-200 bg-gray-50/30' :
-          'border-gray-100 bg-white'}`}>
-        <Link
-          href={`/${locale}/tenders/${tender.id}`}
-          className="font-medium text-gray-900 hover:text-blue-600 transition-colors line-clamp-1 text-xs"
-        >
-          {tender.title}
-        </Link>
-        <div className="flex items-center gap-2 mt-1">
-          <span
-            className="inline-block px-1.5 py-0.5 rounded text-[10px] font-medium"
-            style={{ background: platformColor, color: '#374151' }}
-          >
-            {tender.platform}
-          </span>
-          {deadline && (
-            <span className="text-[10px] text-gray-400">{deadline}</span>
-          )}
-          {tender.score !== undefined && tender.score !== null && (
-            <span className="ml-auto">
-              <ScoreBadge score={tender.score} small />
-            </span>
-          )}
-        </div>
-      </div>
-    )
-  }
 
   return (
     <div className={`bg-white rounded-xl border p-4 transition-shadow hover:shadow-sm

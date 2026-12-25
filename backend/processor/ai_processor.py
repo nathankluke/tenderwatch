@@ -1,7 +1,7 @@
 """
 TenderWatch – KI-Verarbeitung
-Claude bewertet jede Ausschreibung einzeln nach Leistung, Sektor und Umfang
-und fasst sie zusammen. Die Summe der drei Werte ist der Score (0-10).
+Claude bewertet jede Ausschreibung nach festem Raster (Leistung, Sektor, Umfang)
+und passt das Ergebnis an das Suchprofil und die Bewertungen des Nutzers an.
 """
 
 import json
@@ -16,7 +16,7 @@ client = Anthropic()
 
 MODEL = "claude-sonnet-4-6"
 
-PROMPT = """Du bewertest öffentliche Ausschreibungen für ein Beratungsunternehmen, das Bauüberwachung, Claim-/Vertragsmanagement und Projektmanagement für große Infrastrukturprojekte anbietet (Stromnetze, Autobahnen, Bahn).
+INSTRUCTIONS = """Du bewertest öffentliche Ausschreibungen für ein Beratungsunternehmen, das Bauüberwachung, Claim-/Vertragsmanagement und Projektmanagement für große Infrastrukturprojekte anbietet (Stromnetze, Autobahnen, Bahn).
 
 Entscheidend ist, welche Leistung der Bieter erbringen soll, nicht welche Begriffe im Text vorkommen.
 
@@ -39,22 +39,59 @@ UMFANG (0-1):
 1 = Großprojekt, Programm, Rahmenvertrag oder mehrere der oben genannten Leistungen kombiniert
 0 = Einzelmaßnahme oder unklar
 
+PASSUNG (-10 bis 10): Wie gut passt die Ausschreibung zum SUCHPROFIL und zu den BEWERTUNGEN des Nutzers, über das Raster hinaus?
+10 = genau das, was der Nutzer sucht; 0 = neutral oder keine Aussage möglich; -10 = eindeutig etwas, das er ablehnt.
+Minuspunkte gibt es nur, wenn das Suchprofil oder eine Bewertung Vergleichbares ausdrücklich ablehnt. Kommt eine Projektart, ein Sektor oder ein Auftraggeber dort nicht vor, ist das neutral (0): Der Nutzer hat dann nur noch nichts dazu gesagt.
+Nutze die ganze Skala mit feinen Abstufungen. Anmerkungen des Nutzers wiegen am schwersten. Berücksichtige die Region nicht, die steuert der Nutzer getrennt.
+
+BEGRÜNDUNG: ein kurzer Satz, warum die Ausschreibung passt oder nicht passt.
+
+PROJEKTDATEN, nur was im Text steht, nichts schätzen:
+- projektart: das Bauwerk, um das es hauptsächlich geht
+- leistungen: alle ausgeschriebenen Leistungen
+- personal: geforderter oder beschriebener Personalaufwand, z. B. "17 Personen, davon 2 Bauoberleiter" oder "ca. 0,5 Vollzeitstellen"; sonst leer
+- wert: Auftragswert oder Baukosten mit Einheit, z. B. "Baukosten ca. 12 Mio. EUR"; sonst leer
+- laufzeit: Zeitraum oder Dauer, z. B. "März 2027 bis Ende 2029"; sonst leer
+
 ZUSAMMENFASSUNG: höchstens 20 deutsche Wörter; nenne Leistung und Projekt.
 
-TITEL: {title}
+SUCHPROFIL:
+{search_profile}
+
+BEWERTUNGEN:
+{examples}"""
+
+TENDER = """TITEL: {title}
 AUFTRAGGEBER: {client}
 BESCHREIBUNG: {description}"""
 
+PROJECT_TYPES = [
+    "strasse", "bruecke", "bahn", "tunnel", "strom", "gas_waerme",
+    "wasser", "flughafen", "hochbau", "umwelt", "sonstiges",
+]
+SCOPES = [
+    "nachtrag", "bauueberwachung", "projektsteuerung", "planung",
+    "fachueberwachung", "bau_lieferung", "betrieb_it", "sonstiges",
+]
+
+PROPERTIES = {
+    "leistung": {"type": "integer", "enum": [0, 1, 2, 4, 5, 6]},
+    "sektor": {"type": "integer", "enum": [0, 1, 2, 3]},
+    "umfang": {"type": "integer", "enum": [0, 1]},
+    "passung": {"type": "integer", "enum": list(range(-10, 11))},
+    "begruendung": {"type": "string"},
+    "projektart": {"type": "string", "enum": PROJECT_TYPES},
+    "leistungen": {"type": "array", "items": {"type": "string", "enum": SCOPES}},
+    "personal": {"type": "string"},
+    "wert": {"type": "string"},
+    "laufzeit": {"type": "string"},
+    "summary": {"type": "string"},
+}
 SCHEMA = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["summary", "leistung", "sektor", "umfang"],
-    "properties": {
-        "summary": {"type": "string"},
-        "leistung": {"type": "integer", "enum": [0, 1, 2, 4, 5, 6]},
-        "sektor": {"type": "integer", "enum": [0, 1, 2, 3]},
-        "umfang": {"type": "integer", "enum": [0, 1]},
-    },
+    "required": list(PROPERTIES),
+    "properties": PROPERTIES,
 }
 
 
@@ -87,30 +124,51 @@ def keyword_score(tender: Tender, keywords: dict, priority_clients: list) -> tup
     return min(score, 10), matched
 
 
-def total_score(leistung: int, sektor: int, umfang: int) -> int:
-    """Without a matching service, even a grid operator's tender stays at the bottom."""
-    score = leistung + sektor + umfang
-    return score if leistung else min(score, 2)
+def total_rank(leistung: int, sektor: int, umfang: int, passung: int) -> int:
+    """0-100. The fixed grid gives the base, what the user is looking for moves it by up to 30."""
+    base = leistung + sektor + umfang
+    if not leistung:
+        base = min(base, 2)
+    return max(0, min(100, base * 10 + passung * 3))
 
 
-def ai_process_tender(tender: Tender) -> dict:
-    """Returns {summary, score}; an empty summary means the scoring failed."""
+def ai_process_tender(tender: Tender, search_profile: str = "", examples: str = "") -> dict | None:
+    """Scores and analyses one tender; None if Claude could not do it."""
     try:
         message = client.messages.create(
             model=MODEL,
             max_tokens=2000,
             output_config={"format": {"type": "json_schema", "schema": SCHEMA}},
-            messages=[{"role": "user", "content": PROMPT.format(
+            # Identical for every tender of a scan, so all but the first read it from the cache
+            system=[{
+                "type": "text",
+                "text": INSTRUCTIONS.format(
+                    search_profile=search_profile or "Noch keines",
+                    examples=examples or "Noch keine",
+                ),
+                "cache_control": {"type": "ephemeral"},
+            }],
+            messages=[{"role": "user", "content": TENDER.format(
                 title=tender.title,
                 client=tender.client,
-                description=tender.description[:3000] or "Nicht verfügbar",
+                description=tender.description or "Nicht verfügbar",
             )}],
         )
-        result = json.loads(next(b.text for b in message.content if b.type == "text"))
+        r = json.loads(next(b.text for b in message.content if b.type == "text"))
+        rank = total_rank(r["leistung"], r["sektor"], r["umfang"], r["passung"])
         return {
-            "summary": result["summary"],
-            "score": total_score(result["leistung"], result["sektor"], result["umfang"]),
+            "rank": rank,
+            "score": (rank + 5) // 10,
+            "reason": r["begruendung"],
+            "summary": r["summary"],
+            "analysis": {
+                "project_type": r["projektart"],
+                "scopes": list(dict.fromkeys(r["leistungen"])),
+                "effort": r["personal"],
+                "value": r["wert"],
+                "duration": r["laufzeit"],
+            },
         }
     except Exception as e:
         logger.error(f"[AI] Fehler für '{tender.title}': {e}")
-        return {"summary": "", "score": 0}
+        return None

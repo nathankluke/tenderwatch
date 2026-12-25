@@ -51,7 +51,6 @@ export default function LeftPanel({
                 tender={tender}
                 profileId={profileId}
                 onStatusChange={onStatusChange}
-                compact
               />
             ))
           )}
@@ -82,7 +81,6 @@ export default function LeftPanel({
                 tender={tender}
                 profileId={profileId}
                 onStatusChange={onStatusChange}
-                compact
               />
             ))
           )}
@@ -127,7 +125,6 @@ export default function LeftPanel({
                         tender={tender}
                         profileId={profileId}
                         onStatusChange={onStatusChange}
-                        compact
                       />
                     ))}
                   </div>
@@ -151,7 +148,6 @@ export default function LeftPanel({
                         tender={tender}
                         profileId={profileId}
                         onStatusChange={onStatusChange}
-                        compact
                       />
                     ))}
                   </div>

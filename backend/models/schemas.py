@@ -1,7 +1,7 @@
 """Pydantic models for request/response validation."""
 
-from pydantic import BaseModel, EmailStr
-from typing import Optional, List
+from pydantic import BaseModel, EmailStr, Field
+from typing import Dict, List, Literal, Optional
 from datetime import date, datetime
 
 
@@ -15,6 +15,9 @@ class ProfileUpdate(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
     daily_email_enabled: Optional[bool] = None
+    search_profile: Optional[str] = Field(None, max_length=4000)
+    region_priority: Optional[Dict[str, Literal[0, 1, 2]]] = None
+    show_change_orders: Optional[bool] = None
 
 class Profile(BaseModel):
     id: str
@@ -72,6 +75,12 @@ class TenderStatusUpdate(BaseModel):
     status: str               # 'interested' | 'working_on' | 'dismissed'
     profile_id: Optional[str] = None
     notes: Optional[str] = None
+
+
+class TenderRatingUpdate(BaseModel):
+    profile_id: str
+    rating: Literal["passt", "spaeter", "passt_nicht"]
+    note: Optional[str] = Field(None, max_length=1000)
 
 
 # ─── Dashboard ──────────────────────────────────────────────────────────────

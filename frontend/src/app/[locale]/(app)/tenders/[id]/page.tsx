@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
+import Facts from '@/components/overview/Facts'
 import ScoreBadge from '@/components/ui/ScoreBadge'
 import { api, type TenderDetail, type ExtractedKeyword } from '@/lib/api'
 
@@ -82,27 +83,14 @@ export default function TenderDetailPage() {
           </div>
         </div>
 
-        {/* Meta */}
-        <dl className="grid grid-cols-2 gap-3 text-sm">
-          {tender.client && (
-            <>
-              <dt className="text-gray-500">{t('client')}</dt>
-              <dd className="text-gray-900 font-medium">{tender.client}</dd>
-            </>
-          )}
-          {deadline && (
-            <>
-              <dt className="text-gray-500">{t('deadline')}</dt>
-              <dd className="text-gray-900 font-medium">{deadline}</dd>
-            </>
-          )}
-          {tender.publication_date && (
-            <>
-              <dt className="text-gray-500">{locale === 'de' ? 'Veröffentlicht' : 'Published'}</dt>
-              <dd className="text-gray-900">{new Date(tender.publication_date).toLocaleDateString()}</dd>
-            </>
-          )}
-        </dl>
+        <Facts client={tender.client} facts={tender.facts} analysis={tender.analysis} />
+
+        <p className="text-xs text-gray-500">
+          {[
+            deadline && `${t('deadline')}: ${deadline}`,
+            tender.publication_date && `${locale === 'de' ? 'Veröffentlicht' : 'Published'}: ${new Date(tender.publication_date).toLocaleDateString(locale === 'de' ? 'de-DE' : 'en-GB')}`,
+          ].filter(Boolean).join(' · ')}
+        </p>
 
         {/* Summary */}
         {tender.summary && (

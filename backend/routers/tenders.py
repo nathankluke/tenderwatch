@@ -1,9 +1,9 @@
-from datetime import date, timedelta
 from fastapi import APIRouter, Depends, Query, HTTPException
 from typing import Optional
 from middleware.auth import get_user_id
 from db.supabase_client import get_client
-from models.schemas import TenderStatusUpdate
+from models.schemas import TenderRatingUpdate, TenderStatusUpdate
+from services.scoring_service import open_scores
 
 router = APIRouter()
 
@@ -26,21 +26,14 @@ async def list_tenders(
 
     if profile_id:
         # Rank in the database: sorting single pages would hide the best matches
-        today = date.today()
-        query = client.table("tender_scores").select(
-            f"score, matched_keywords, tenders!inner({columns})"
-        ).eq("profile_id", profile_id).eq("user_id", user_id).gte(
-            "score", min_score
-        ).or_(
-            f"deadline.gte.{today},"
-            f"and(deadline.is.null,publication_date.gte.{today - timedelta(days=60)})",
-            reference_table="tenders",
-        )
+        query = open_scores(profile_id, "score, matched_keywords", columns).eq(
+            "user_id", user_id
+        ).gte("score", min_score)
         if platform:
             query = query.eq("tenders.platform", platform)
         if search:
             query = query.ilike("tenders.title", f"%{search}%")
-        rows = query.order("score", desc=True).order("scored_at", desc=True).order(
+        rows = query.order("rank", desc=True).order("scored_at", desc=True).order(
             "tender_id"
         ).range(offset, offset + limit - 1).execute().data
         tenders = [
@@ -71,6 +64,37 @@ async def list_tenders(
     status_map = {s["tender_id"]: s["status"] for s in status_result.data}
 
     return [{**t, "status": status_map.get(t["id"])} for t in tenders]
+
+
+@router.get("/overview")
+async def overview(profile_id: str = Query(...), user_id: str = Depends(get_user_id)):
+    """All open tenders of a profile with facts and ratings, best first; the UI filters them."""
+    rows = open_scores(
+        profile_id, "score, rank, reason, matched_keywords",
+        "id, external_id, platform, title, client, deadline, publication_date, "
+        "summary, url, pdf_url, created_at, facts, analysis",
+    ).eq("user_id", user_id).order("rank", desc=True).order("tender_id").limit(1000).execute().data
+
+    client = get_client()
+    ratings = {r["tender_id"]: r for r in client.table("tender_ratings").select(
+        "tender_id, rating, note, rated_at"
+    ).eq("profile_id", profile_id).eq("user_id", user_id).execute().data}
+    statuses = {s["tender_id"]: s["status"] for s in client.table("tender_status").select(
+        "tender_id, status"
+    ).eq("user_id", user_id).execute().data}
+
+    result = []
+    for row in rows:
+        tender = row.pop("tenders")
+        rating = ratings.get(tender["id"], {})
+        result.append({
+            **tender, **row,
+            "status": statuses.get(tender["id"]),
+            "rating": rating.get("rating"),
+            "note": rating.get("note"),
+            "rated_at": rating.get("rated_at"),
+        })
+    return result
 
 
 @router.get("/{tender_id}")
@@ -115,6 +139,57 @@ async def remove_status(tender_id: str, user_id: str = Depends(get_user_id)):
     client.table("tender_status").delete().eq("tender_id", tender_id).eq(
         "user_id", user_id
     ).execute()
+
+
+@router.put("/{tender_id}/rating")
+async def rate(tender_id: str, body: TenderRatingUpdate, user_id: str = Depends(get_user_id)):
+    client = get_client()
+    if not client.table("profiles").select("id").eq("id", body.profile_id).eq(
+        "user_id", user_id
+    ).execute().data:
+        raise HTTPException(404, "Profil nicht gefunden")
+
+    client.table("tender_ratings").upsert({
+        "tender_id": tender_id,
+        "profile_id": body.profile_id,
+        "user_id": user_id,
+        "rating": body.rating,
+        "note": body.note,
+        "rated_at": "now()",
+    }, on_conflict="tender_id,profile_id").execute()
+    return {"status": _sync_interested(tender_id, user_id, body.profile_id, body.rating == "passt")}
+
+
+@router.delete("/{tender_id}/rating")
+async def remove_rating(
+    tender_id: str, profile_id: str = Query(...), user_id: str = Depends(get_user_id)
+):
+    get_client().table("tender_ratings").delete().eq("tender_id", tender_id).eq(
+        "profile_id", profile_id
+    ).eq("user_id", user_id).execute()
+    return {"status": _sync_interested(tender_id, user_id, profile_id, False)}
+
+
+def _sync_interested(tender_id: str, user_id: str, profile_id: str, fits: bool) -> Optional[str]:
+    """Lists fitting tenders as 'interested' unless work on them has already begun."""
+    client = get_client()
+    current = client.table("tender_status").select("status").eq("tender_id", tender_id).eq(
+        "user_id", user_id
+    ).execute().data
+    status = current[0]["status"] if current else None
+
+    if fits and status is None:
+        client.table("tender_status").insert({
+            "tender_id": tender_id, "user_id": user_id,
+            "profile_id": profile_id, "status": "interested",
+        }).execute()
+        return "interested"
+    if not fits and status == "interested":
+        client.table("tender_status").delete().eq("tender_id", tender_id).eq(
+            "user_id", user_id
+        ).execute()
+        return None
+    return status
 
 
 @router.post("/{tender_id}/extract-keywords")

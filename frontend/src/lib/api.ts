@@ -41,6 +41,7 @@ export const api = {
     update: (id: string, body: Partial<Profile>) =>
       request<Profile>(`/profiles/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
     delete: (id: string)               => request<void>(`/profiles/${id}`, { method: 'DELETE' }),
+    learn: (id: string)                => request<{ proposal: string }>(`/profiles/${id}/learn`, { method: 'POST' }),
     toggleEmail: (id: string)          => request<{ daily_email_enabled: boolean }>(`/profiles/${id}/email-toggle`, { method: 'PUT' }),
   },
 
@@ -61,7 +62,12 @@ export const api = {
       const p = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== 'undefined'))
       return request<Tender[]>(`/tenders?${new URLSearchParams(p as any)}`)
     },
+    overview: (profileId: string)      => request<RankedTender[]>(`/tenders/overview?profile_id=${profileId}`),
     get: (id: string)                  => request<TenderDetail>(`/tenders/${id}`),
+    rate: (id: string, body: { profile_id: string; rating: Rating; note?: string }) =>
+      request<{ status: Tender['status'] | null }>(`/tenders/${id}/rating`, { method: 'PUT', body: JSON.stringify(body) }),
+    removeRating: (id: string, profileId: string) =>
+      request<{ status: Tender['status'] | null }>(`/tenders/${id}/rating?profile_id=${profileId}`, { method: 'DELETE' }),
     setStatus: (id: string, body: { status: string; profile_id?: string; notes?: string }) =>
       request<{ status: string }>(`/tenders/${id}/status`, { method: 'POST', body: JSON.stringify(body) }),
     removeStatus: (id: string)         => request<void>(`/tenders/${id}/status`, { method: 'DELETE' }),
@@ -105,8 +111,16 @@ export interface Profile {
   name: string
   description?: string
   daily_email_enabled: boolean
+  search_profile: string
+  learned_at: string | null
+  region_priority: Record<string, Priority>
+  show_change_orders: boolean
   created_at: string
 }
+
+/** 0 = paused, 1 = normal, 2 = preferred */
+export type Priority = 0 | 1 | 2
+export type Rating = 'passt' | 'spaeter' | 'passt_nicht'
 
 export interface Keyword {
   id: string
@@ -135,7 +149,37 @@ export interface Tender {
   created_at: string
 }
 
+export interface TenderFacts {
+  regions?: string[]
+  city?: string
+  start?: string
+  months?: number
+  value?: number
+  lots?: number
+}
+
+export interface TenderAnalysis {
+  project_type: string
+  scopes: string[]
+  effort: string
+  value: string
+  duration: string
+}
+
+export interface RankedTender extends Tender {
+  score: number
+  rank: number
+  reason: string | null
+  facts: TenderFacts
+  analysis: TenderAnalysis | null
+  rating: Rating | null
+  note: string | null
+  rated_at: string | null
+}
+
 export interface TenderDetail extends Tender {
+  facts?: TenderFacts
+  analysis?: TenderAnalysis | null
   description?: string
   notes?: string
 }

@@ -37,6 +37,7 @@ class Tender:
     detail_url: str = ""
     country: str = ""
     cpv_codes: list = field(default_factory=list)
+    facts: dict = field(default_factory=dict)
 
     def __post_init__(self):
         if not self.id:
