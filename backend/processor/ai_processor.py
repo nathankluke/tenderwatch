@@ -27,8 +27,9 @@ LEISTUNG (0-6), die höchste zutreffende Stufe:
 2 = Überwiegend Planung, aber Bauoberleitung/Bauüberwachung oder Projektmanagement ist ausdrücklich enthalten
 1 = Nur Fachüberwachung oder Begleitung (Umwelt, Vermessung, Schweißtechnik, SiGeKo, Prüfstatik)
 0 = Alles andere: reine Planung, Bauleistung, Lieferung, Wartung, Betrieb, IT, Gutachten, allgemeine Beratung
+Ist Planung die Hauptleistung (Objekt-, Fach- oder Generalplanung, HOAI-Leistungsphasen vor LPH 8), gilt höchstens Stufe 2, auch wenn Bauüberwachung, Nachtrags- oder Kostenmanagement als Teil davon genannt sind. LPH 8 für sich allein ist Bauoberleitung/Bauüberwachung (Stufe 5).
 
-SEKTOR (0-3):
+SEKTOR (0-3), maßgeblich ist das konkrete Bauwerk, nicht die Branche des Auftraggebers (ein Betriebs- oder Sozialgebäude eines Netz- oder Bahnbetreibers ist Hochbau, ein Bahnhof gehört zur Bahn):
 3 = Strom- und Energienetze: Übertragungsnetz, Umspannwerke, Kabel- und Freileitungen, Offshore-Anbindung, Gasfernleitung
 2 = Autobahn, Bundes-/Schnellstraße, Bahn, Tunnel, große Brücken, Flughafen, Wasserstraße
 1 = Kommunale Straßen und Brücken, Nahverkehr, Wasser, Abwasser, Hochwasserschutz, Fernwärme
