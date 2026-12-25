@@ -10,8 +10,8 @@ logger = logging.getLogger(__name__)
 CHUNK_SIZE = 100  # keeps the id list within URL length limits
 
 
-async def score_new_tenders(tender_ids: list[str], profile_id: str):
-    """Scores every tender that Claude has not yet scored for this profile."""
+async def score_new_tenders(tender_ids: list[str], profile_id: str, rescore: bool = False):
+    """Scores every tender that Claude has not yet scored for this profile (all if rescore)."""
     if not tender_ids:
         return
 
@@ -49,7 +49,7 @@ async def score_new_tenders(tender_ids: list[str], profile_id: str):
         }
 
     # Only Claude writes summaries, so a missing one means its scoring failed: retry.
-    pending = [t for t in tenders if t["id"] not in scored or not t.get("summary")]
+    pending = [t for t in tenders if rescore or t["id"] not in scored or not t.get("summary")]
     ai_failures = 0
 
     for row in pending:
@@ -62,7 +62,7 @@ async def score_new_tenders(tender_ids: list[str], profile_id: str):
         )
         score, matched = keyword_score(t, keywords_dict, priority_clients)
 
-        result = ai_process_tender(t, keywords_dict)
+        result = ai_process_tender(t)
         if result["summary"]:
             score = result["score"]
             client.table("tenders").update(
@@ -70,6 +70,8 @@ async def score_new_tenders(tender_ids: list[str], profile_id: str):
             ).eq("id", row["id"]).execute()
         else:
             ai_failures += 1
+            if row["id"] in scored:
+                continue  # keep the earlier score
 
         client.table("tender_scores").upsert({
             "tender_id":        row["id"],

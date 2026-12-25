@@ -1,49 +1,60 @@
 """
 TenderWatch – KI-Verarbeitung
-Nutzt Claude API für:
-1. Relevanz-Scoring (0-10)
-2. 20-Wort-Zusammenfassung
-3. Extraktion von Leistungen aus dem Ausschreibungstext
+Claude bewertet jede Ausschreibung einzeln nach Leistung, Sektor und Umfang
+und fasst sie zusammen. Die Summe der drei Werte ist der Score (0-10).
 """
 
-import os
 import json
 import logging
-import re
 from anthropic import Anthropic
 
 from scraper.base import Tender
 
 logger = logging.getLogger(__name__)
 
-client = Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY", ""))
+client = Anthropic()
 
+MODEL = "claude-sonnet-4-6"
 
-def load_keywords_from_db() -> dict:
-    """Lädt aktuelle Keywords aus Supabase."""
-    try:
-        from db.supabase_client import get_client
-        client_db = get_client()
-        result = client_db.table("keywords").select("keyword, category").eq("approved", True).execute()
-        keywords = {"primary": [], "secondary": []}
-        for row in result.data:
-            if row.get("category") == "leistung":
-                keywords["primary"].append(row["keyword"])
-            else:
-                keywords["secondary"].append(row["keyword"])
-        return keywords
-    except Exception:
-        return {"primary": [], "secondary": []}
+PROMPT = """Du bewertest öffentliche Ausschreibungen für ein Beratungsunternehmen, das Bauüberwachung, Claim-/Vertragsmanagement und Projektmanagement für große Infrastrukturprojekte anbietet (Stromnetze, Autobahnen, Bahn).
 
+Entscheidend ist, welche Leistung der Bieter erbringen soll, nicht welche Begriffe im Text vorkommen.
 
-def load_priority_clients() -> list[str]:
-    try:
-        from db.supabase_client import get_client
-        client_db = get_client()
-        result = client_db.table("keywords").select("keyword").eq("category", "firma").eq("approved", True).execute()
-        return [r["keyword"] for r in result.data if r.get("keyword")]
-    except Exception:
-        return []
+LEISTUNG (0-6), die höchste zutreffende Stufe:
+6 = Claim-, Vertrags- oder Nachtragsmanagement bzw. Nachtragsprüfung ist ausdrücklich Teil der Leistung
+5 = Bauoberleitung, örtliche Bauüberwachung/Bauaufsicht, Construction Management oder Owner's Engineer ist die Hauptleistung
+4 = Projektsteuerung, Projektmanagement, PMO, Termin- oder Kostencontrolling ist die Hauptleistung
+2 = Überwiegend Planung, aber Bauoberleitung/Bauüberwachung oder Projektmanagement ist ausdrücklich enthalten
+1 = Nur Fachüberwachung oder Begleitung (Umwelt, Vermessung, Schweißtechnik, SiGeKo, Prüfstatik)
+0 = Alles andere: reine Planung, Bauleistung, Lieferung, Wartung, Betrieb, IT, Gutachten, allgemeine Beratung
+
+SEKTOR (0-3):
+3 = Strom- und Energienetze: Übertragungsnetz, Umspannwerke, Kabel- und Freileitungen, Offshore-Anbindung, Gasfernleitung
+2 = Autobahn, Bundes-/Schnellstraße, Bahn, Tunnel, große Brücken, Flughafen, Wasserstraße
+1 = Kommunale Straßen und Brücken, Nahverkehr, Wasser, Abwasser, Hochwasserschutz, Fernwärme
+0 = Gebäude (Hochbau), Freianlagen, Radwege, sonstiges
+
+UMFANG (0-1):
+1 = Großprojekt, Programm, Rahmenvertrag oder mehrere der oben genannten Leistungen kombiniert
+0 = Einzelmaßnahme oder unklar
+
+ZUSAMMENFASSUNG: höchstens 20 deutsche Wörter; nenne Leistung und Projekt.
+
+TITEL: {title}
+AUFTRAGGEBER: {client}
+BESCHREIBUNG: {description}"""
+
+SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["summary", "leistung", "sektor", "umfang"],
+    "properties": {
+        "summary": {"type": "string"},
+        "leistung": {"type": "integer", "enum": [0, 1, 2, 4, 5, 6]},
+        "sektor": {"type": "integer", "enum": [0, 1, 2, 3]},
+        "umfang": {"type": "integer", "enum": [0, 1]},
+    },
+}
 
 
 def keyword_score(tender: Tender, keywords: dict, priority_clients: list) -> tuple[int, list]:
@@ -75,155 +86,30 @@ def keyword_score(tender: Tender, keywords: dict, priority_clients: list) -> tup
     return min(score, 10), matched
 
 
-def ai_process_tender(tender: Tender, keywords: dict) -> dict:
-    """
-    Ruft Claude API für Zusammenfassung und verfeinertes Scoring auf.
-    Nur für Tenders mit Keyword-Score >= 2.
-    """
-    kw_list_primary = ", ".join(keywords.get("primary", []))
-    kw_list_secondary = ", ".join(keywords.get("secondary", []))
+def total_score(leistung: int, sektor: int, umfang: int) -> int:
+    """Without a matching service, even a grid operator's tender stays at the bottom."""
+    score = leistung + sektor + umfang
+    return score if leistung else min(score, 2)
 
-    prompt = f"""Du bist ein Experte für öffentliche Ausschreibungen im europäischen Infrastrukturmarkt, spezialisiert auf Dienstleistungen für Übertragungsnetzbetreiber (TSOs) und Infrastrukturprojekte.
 
-Analysiere diese Ausschreibung und bewerte ihre Relevanz:
-
-TITEL: {tender.title}
-AUFTRAGGEBER: {tender.client}
-BESCHREIBUNG: {tender.description[:2000] if tender.description else "Nicht verfügbar"}
-
-SCORING-KRITERIEN:
-
-Score 9-10 (Höchste Relevanz – direkt ausgeschrieben):
-• Claim Management, Contract Management, Commercial Management
-• Procurement Cost Management, Nachtragsprüfung, Contract Administration
-• Bauüberwachung, Bauoberleitung, Construction Management
-• Owner's Engineer / Owner's Representative, Fremdüberwachung von Bauleistungen
-
-Score 6-8 (Hohe Relevanz):
-• Project Management, Program Management, PMO / Project Controls
-• Terminplanung / Scheduling, Kostencontrolling / Cost Control, Projektsteuerung
-• Kombination aus Planung + Bauüberwachung oder Projektmanagement
-
-Score 3-5 (Mittlere Relevanz – möglicherweise interessant):
-• Verwandte Ingenieurleistungen mit Bezug zu Infrastruktur/Energie
-• Ausschreibungen die zusätzlich Planungsleistungen enthalten wenn Bauüberwachung/PM Teil davon
-
-Score 0-2 (Nicht relevant – automatisch ausfiltern):
-• Reine Bauleistungen (Erd-, Kabel-, Tiefbauarbeiten ohne Überwachung)
-• Reine Lieferleistungen (Equipment, Kabel, Komponenten)
-• Reine Test- oder Inbetriebnahmeleistungen
-• Reine Studien oder Gutachten ohne Projektbezug
-• IT-Dienstleistungen, Reinigung, Catering, Wartung
-
-BONUS (erhöht Score um 1-2 Punkte):
-• Auftraggeber ist TenneT, Amprion, TransnetBW, 50Hertz oder deren Töchter
-• Bezug zu Projekten: SuedLink, OstWestLink, NordWestLink, Rheinquerung, Terra-U
-• Hochspannungsinfrastruktur, Offshore-Windanbindung, Netzausbau
-
-Antworte NUR mit einem JSON-Objekt (kein Markdown, keine Erklärung):
-{{
-  "summary": "Zusammenfassung in maximal 20 deutschen Wörtern",
-  "services": "Extrahierte ausgeschriebene Leistungen (kommagetrennt)",
-  "score": <Ganzzahl 0-10>,
-  "score_reason": "Ein präziser Satz warum dieser Score"
-}}"""
-
+def ai_process_tender(tender: Tender) -> dict:
+    """Returns {summary, score}; an empty summary means the scoring failed."""
     try:
         message = client.messages.create(
-            model="claude-sonnet-4-6",
-            max_tokens=300,
-            messages=[{"role": "user", "content": prompt}]
+            model=MODEL,
+            max_tokens=2000,
+            output_config={"format": {"type": "json_schema", "schema": SCHEMA}},
+            messages=[{"role": "user", "content": PROMPT.format(
+                title=tender.title,
+                client=tender.client,
+                description=tender.description[:3000] or "Nicht verfügbar",
+            )}],
         )
-        raw = message.content[0].text.strip()
-
-        # JSON extrahieren
-        json_match = re.search(r'\{.*\}', raw, re.DOTALL)
-        if json_match:
-            result = json.loads(json_match.group())
-            return {
-                "summary": result.get("summary", ""),
-                "services": result.get("services", ""),
-                "score": max(0, min(10, int(result.get("score", 0)))),
-                "score_reason": result.get("score_reason", ""),
-            }
-    except json.JSONDecodeError as e:
-        logger.warning(f"[AI] JSON-Parse-Fehler für '{tender.title}': {e}")
+        result = json.loads(next(b.text for b in message.content if b.type == "text"))
+        return {
+            "summary": result["summary"],
+            "score": total_score(result["leistung"], result["sektor"], result["umfang"]),
+        }
     except Exception as e:
-        logger.error(f"[AI] API-Fehler für '{tender.title}': {e}")
-
-    return {"summary": "", "services": "", "score": 0, "score_reason": ""}
-
-
-def process_tenders(tenders: list[Tender]) -> list[Tender]:
-    """
-    Verarbeitet eine Liste von Tenders:
-    1. Keyword-Matching (schnell, ohne API)
-    2. KI-Verarbeitung für relevante Tenders (Score >= 2)
-    """
-    keywords = load_keywords_from_db()
-    priority_clients = load_priority_clients()
-
-    processed = []
-    ai_calls = 0
-
-    for tender in tenders:
-        # Schritt 1: Schnelles Keyword-Matching
-        score, matched = keyword_score(tender, keywords, priority_clients)
-        tender.matched_keywords = matched
-        tender.score = score
-
-        # Schritt 2: KI nur für potenziell relevante Tenders
-        if score >= 2:
-            logger.info(f"[AI] Verarbeite: {tender.title[:60]}... (Score: {score})")
-            ai_result = ai_process_tender(tender, keywords)
-
-            if ai_result["summary"]:
-                tender.summary = ai_result["summary"]
-            if ai_result["services"]:
-                tender.services = ai_result["services"]
-            # KI-Score kann Keyword-Score überschreiben (KI ist genauer)
-            if ai_result["score"] > 0:
-                tender.score = ai_result["score"]
-            ai_calls += 1
-        else:
-            tender.summary = f"Kein Keyword-Treffer für Ingenieurdienstleistungen."
-
-        processed.append(tender)
-
-    logger.info(f"[AI] Verarbeitung abgeschlossen. {ai_calls} KI-Calls für {len(tenders)} Tenders.")
-    return processed
-
-
-def save_tenders_to_db(tenders: list[Tender]) -> int:
-    """Speichert Tenders in Supabase. Gibt Anzahl neuer Einträge zurück."""
-    from db.supabase_client import get_client
-    client_db = get_client()
-    new_count = 0
-
-    for tender in tenders:
-        if tender.score < 1:
-            continue
-
-        try:
-            tender_data = {
-                "external_id": tender.id,
-                "platform": tender.platform,
-                "title": tender.title,
-                "client": tender.client,
-                "description": (tender.description or "")[:3000],
-                "summary": tender.summary,
-                "url": tender.detail_url,
-                "pdf_url": tender.pdf_url,
-                "publication_date": tender.publication_date or None,
-                "deadline": tender.deadline or None,
-            }
-            result = client_db.table("tenders").upsert(
-                tender_data, on_conflict="external_id,platform"
-            ).execute()
-            if result.data:
-                new_count += 1
-        except Exception as e:
-            logger.error(f"[DB] Fehler beim Speichern von '{tender.title}': {e}")
-
-    logger.info(f"[DB] {new_count} neue Ausschreibungen gespeichert.")
-    return new_count
+        logger.error(f"[AI] Fehler für '{tender.title}': {e}")
+        return {"summary": "", "score": 0}

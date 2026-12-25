@@ -19,7 +19,7 @@ PRIMARY_CPV = [
     "71520000",  # Bauaufsicht
 ]
 
-MAX_KEYWORDS = 8
+MAX_KEYWORDS = 40
 
 
 class TEDScraper(BaseScraper):
