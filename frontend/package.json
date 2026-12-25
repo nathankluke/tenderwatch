@@ -5,16 +5,15 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start",
-    "lint": "next lint"
+    "start": "next start"
   },
   "dependencies": {
-    "@supabase/ssr": "^0.4.0",
-    "@supabase/supabase-js": "^2.43.5",
-    "next": "15.2.9",
-    "next-intl": "^3.17.2",
-    "react": "19.0.1",
-    "react-dom": "19.0.1"
+    "@supabase/ssr": "0.12.0",
+    "@supabase/supabase-js": "2.109.0",
+    "next": "16.5.3",
+    "next-intl": "4.17.5",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
@@ -22,7 +21,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "15.2.9",
+    "eslint-config-next": "16.5.3",
     "tailwindcss": "^4",
     "typescript": "5.9.3"
   }

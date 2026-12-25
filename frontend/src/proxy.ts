@@ -11,7 +11,7 @@ const intlMiddleware = createIntlMiddleware({
   localePrefix: 'always',
 })
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl
   const isLoginPage = pathname.includes('/login')
   const isPublicPath = isLoginPage || pathname === '/'
@@ -21,19 +21,20 @@ export async function middleware(request: NextRequest) {
 
   // Auth check for protected routes
   if (!isPublicPath) {
-    let response = NextResponse.next({ request })
-
     const supabase = createServerClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
       {
         cookies: {
           getAll() { return request.cookies.getAll() },
-          setAll(cookiesToSet: { name: string; value: string; options?: object }[]) {
-            cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
-            response = NextResponse.next({ request })
-            cookiesToSet.forEach(({ name, value, options }) =>
-              response.cookies.set(name, value, options)
+          setAll(cookiesToSet, headers) {
+            // Refreshed tokens must reach the browser, or the user gets logged out
+            cookiesToSet.forEach(({ name, value, options }) => {
+              request.cookies.set(name, value)
+              intlResponse.cookies.set(name, value, options)
+            })
+            Object.entries(headers).forEach(([key, value]) =>
+              intlResponse.headers.set(key, value)
             )
           },
         },
