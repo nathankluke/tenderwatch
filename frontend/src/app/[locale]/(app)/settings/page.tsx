@@ -3,10 +3,13 @@
 import { useEffect, useState } from 'react'
 import { useLocale } from 'next-intl'
 import { createClient } from '@/lib/supabase/client'
+import { useProfiles } from '@/context/ProfileContext'
+import { api } from '@/lib/api'
 
 export default function SettingsPage() {
   const locale = useLocale()
   const de = locale === 'de'
+  const { activeProfileId } = useProfiles()
   const [email, setEmail] = useState('')
   const [lastScan, setLastScan] = useState<string | null>(null)
   const [scanning, setScanning] = useState(false)
@@ -28,25 +31,10 @@ export default function SettingsPage() {
     setScanning(true)
     setScanMsg('')
     try {
-      const supabase = createClient()
-      const { data } = await supabase.auth.getSession()
-      const token = data.session?.access_token
-
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/dashboard/scan`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-      })
-      if (res.ok) {
-        setScanMsg(de ? 'Scan gestartet! Ergebnisse erscheinen in ~5 Minuten.' : 'Scan started! Results appear in ~5 minutes.')
-      } else {
-        const err = await res.text()
-        setScanMsg(de ? `Fehler beim Starten des Scans: ${err}` : `Failed to start scan: ${err}`)
-      }
+      await api.dashboard.scan(activeProfileId)
+      setScanMsg(de ? 'Scan gestartet! Ergebnisse erscheinen in ca. 10 Minuten.' : 'Scan started! Results appear in about 10 minutes.')
     } catch {
-      setScanMsg(de ? 'Verbindung zum Server fehlgeschlagen.' : 'Could not reach server.')
+      setScanMsg(de ? 'Scan konnte nicht gestartet werden.' : 'Could not start the scan.')
     } finally {
       setScanning(false)
     }
@@ -75,8 +63,8 @@ export default function SettingsPage() {
         </h2>
         <p className="text-xs text-gray-500">
           {de
-            ? 'Startet sofort einen Scan aller Plattformen. Normalerweise läuft dies täglich automatisch um 05:30 Uhr.'
-            : 'Immediately scans all platforms. This normally runs automatically every day at 05:30.'}
+            ? 'Startet sofort einen Scan für das ausgewählte Profil. Normalerweise läuft dies täglich automatisch um 05:30 Uhr.'
+            : 'Immediately scans for the selected profile. This normally runs automatically every day at 05:30.'}
         </p>
         {lastScan && (
           <p className="text-xs text-gray-400">
@@ -85,7 +73,7 @@ export default function SettingsPage() {
         )}
         <button
           onClick={triggerScan}
-          disabled={scanning}
+          disabled={scanning || !activeProfileId}
           className="px-4 py-2 text-sm font-medium text-white rounded-lg disabled:opacity-50 transition-opacity"
           style={{ background: 'var(--navy)' }}
         >
@@ -100,26 +88,12 @@ export default function SettingsPage() {
           {de ? 'Aktive Plattformen' : 'Active Platforms'}
         </h2>
         <div className="grid grid-cols-2 gap-2">
-          {['TED Europa', 'Mercell', 'evergabe-online', 'service.bund.de', 'DTVP', 'Subreport ELVIS', 'vergabe24'].map(p => (
+          {['TED Europa'].map(p => (
             <div key={p} className="flex items-center gap-2 text-sm text-gray-600">
               <span className="w-2 h-2 rounded-full bg-green-400 flex-shrink-0" />
               {p}
             </div>
           ))}
-        </div>
-      </div>
-
-      {/* Cost info */}
-      <div className="bg-blue-50 rounded-2xl border border-blue-100 p-5">
-        <h2 className="text-sm font-semibold text-blue-800 mb-2">
-          {de ? 'Laufende Kosten' : 'Running Costs'}
-        </h2>
-        <div className="text-xs text-blue-700 space-y-1">
-          <p>Hetzner VPS (CX22): ~4 €/Monat</p>
-          <p>Claude API (Haiku): ~2–5 €/Monat</p>
-          <p>Supabase Free Tier: 0 €/Monat</p>
-          <p>Vercel Hobby: 0 €/Monat</p>
-          <p className="font-semibold pt-1">{de ? 'Gesamt' : 'Total'}: ~6–9 €/Monat</p>
         </div>
       </div>
     </div>

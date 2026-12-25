@@ -182,7 +182,7 @@ export default function TenderCard({
                 PDF &rarr;
               </a>
             )}
-            <div className="ml-auto flex items-center gap-1.5 relative">
+            <div className="ml-auto flex flex-wrap items-center gap-1.5 relative">
               <button
                 onClick={() => handleStatus('interested')}
                 disabled={loading}

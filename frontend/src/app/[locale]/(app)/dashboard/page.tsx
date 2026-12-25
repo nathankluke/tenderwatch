@@ -36,6 +36,10 @@ export default function DashboardPage() {
       .catch(() => setDashLoading(false))
   }, [activeProfileId])
 
+  const refreshPanels = () => {
+    api.dashboard.get(activeProfileId).then(setDashData).catch(() => {})
+  }
+
   const handleStatusChange = (id: string, status: string | null) => {
     if (!dashData) return
     // Move tender between sections based on new status
@@ -150,7 +154,7 @@ export default function DashboardPage() {
 
         {/* Center: Search results */}
         <div className="flex-1 min-w-0 flex flex-col">
-          <CenterPanel profileId={activeProfileId} />
+          <CenterPanel profileId={activeProfileId} onStatusChange={refreshPanels} />
         </div>
 
         {/* Right: PDF upload + Keywords */}

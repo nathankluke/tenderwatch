@@ -14,8 +14,10 @@ const PAGE_SIZE = 25 // Limit results per page to control token usage
 
 export default function CenterPanel({
   profileId,
+  onStatusChange,
 }: {
   profileId?: string
+  onStatusChange?: () => void
 }) {
   const locale = useLocale()
   const tt = useTranslations('tenders')
@@ -77,6 +79,7 @@ export default function CenterPanel({
     setTenders(prev => prev.map(t =>
       t.id === id ? { ...t, status: status as any } : t
     ))
+    onStatusChange?.()
   }
 
   const loadMore = () => {
