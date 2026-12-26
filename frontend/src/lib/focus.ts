@@ -1,6 +1,6 @@
 /** What the current focus shows and how it is ordered. Mirrors backend/services/regions.py. */
 
-import type { Priority, Profile, RankedTender, Rating } from './api'
+import type { Department, Priority, Profile, RankedTender, Rating, Reach } from './api'
 import { STATES } from './states'
 
 export const ABROAD = 'XX'
@@ -48,7 +48,24 @@ export const SCOPES: Record<string, { de: string; en: string }> = {
   sonstiges: { de: 'Sonstiges', en: 'Other' },
 }
 
-type Focus = Pick<Profile, 'region_priority' | 'show_change_orders'>
+type Focus = Pick<Profile, 'region_priority' | 'show_change_orders' | 'departments'>
+
+/** Column names of the fit chart and legend of the map once there are departments. */
+export const FIT_LABELS = [
+  { de: 'Passt nicht', en: 'No fit' },
+  { de: 'Teilleistung', en: 'Partial' },
+  { de: 'Passt', en: 'Fits' },
+]
+export const REACH_LABELS = [
+  { de: 'Nicht im Suchgebiet', en: 'Not covered' },
+  { de: 'Nur einzelne Leistungen', en: 'Some services only' },
+  { de: 'Unsere Region', en: 'Our region' },
+]
+export const REACHES: { id: Reach; de: string; en: string }[] = [
+  { id: 'home', de: 'Nur in unseren Regionen', en: 'Our regions only' },
+  { id: 'de', de: 'Deutschlandweit', en: 'All of Germany' },
+  { id: 'all', de: 'Überall, auch im Ausland', en: 'Everywhere, abroad too' },
+]
 
 /** The states a region stands for: itself, or all of DE/AT if only the country is known. */
 export function statesOf(region: string): string[] {
@@ -57,8 +74,38 @@ export function statesOf(region: string): string[] {
     : [region]
 }
 
-export function priorityOf(tender: RankedTender, focus: Focus): Priority {
-  const values = (tender.facts.regions ?? [])
+const covers = (reach: Reach, regions: string[]) =>
+  reach === 'all' || (reach === 'de' && (!regions.length || regions.some(r => r.startsWith('DE'))))
+
+/** 2 = the main service fits, 1 = only a part of the contract fits, 0 = nothing does. */
+export function departmentFit(t: RankedTender, d: Department): Priority {
+  const regions = t.facts.regions ?? []
+  if (d.project_types.length && !d.project_types.includes(t.analysis?.project_type ?? '')) return 0
+  const states = regions.flatMap(statesOf)
+  const atHome = !states.length || states.some(s => d.regions.includes(s))
+  if (!t.analysis) return atHome ? 1 : 0
+
+  const fitting = t.analysis.scopes.filter(s => d.scopes[s] && (atHome || covers(d.scopes[s], regions)))
+  if (!fitting.length) return 0
+  if (!atHome && t.analysis.presence === 'vor_ort') return 1
+  return fitting.includes(t.analysis.main_scope ?? fitting[0]) ? 2 : 1
+}
+
+/** What each state means to the departments, for the map. */
+export function departmentRegions(departments: Department[]): Record<string, Priority> {
+  const level = (state: string): Priority => {
+    if (departments.some(d => d.regions.includes(state))) return 2
+    return departments.some(d => Object.values(d.scopes).some(r => covers(r, [state]))) ? 1 : 0
+  }
+  return Object.fromEntries([...Object.keys(STATES), ABROAD].map(s => [s, level(s)]))
+}
+
+/** 0-2, from the departments if there are any, otherwise from the priority of the region. */
+export function fitLevel(t: RankedTender, focus: Focus): Priority {
+  if (focus.departments.length) {
+    return Math.max(...focus.departments.map(d => departmentFit(t, d))) as Priority
+  }
+  const values = (t.facts.regions ?? [])
     .flatMap(statesOf)
     .map(s => focus.region_priority[s] ?? 1)
   return (values.length ? Math.max(...values) : 1) as Priority
@@ -70,10 +117,12 @@ export function isVisible(t: RankedTender, focus: Focus, view: View): boolean {
   if (view === 'all') return true
   if (t.rating === 'spaeter' || t.rating === 'passt_nicht') return false
   if (t.score < VIEWS.find(v => v.id === view)!.minScore) return false
-  return priorityOf(t, focus) > 0 || (focus.show_change_orders && hasChangeOrders(t))
+  const level = fitLevel(t, focus)
+  if (focus.departments.length) return level >= (view === 'exact' ? 2 : 1)
+  return level > 0 || (focus.show_change_orders && hasChangeOrders(t))
 }
 
-export const sortValue = (t: RankedTender, focus: Focus) => t.rank + 10 * (priorityOf(t, focus) - 1)
+export const sortValue = (t: RankedTender, focus: Focus) => t.rank + 10 * (fitLevel(t, focus) - 1)
 
 export function regionName(region: string, de: boolean): string {
   if (region === 'DE') return de ? 'Deutschland' : 'Germany'

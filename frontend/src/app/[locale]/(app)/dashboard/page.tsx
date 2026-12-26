@@ -2,18 +2,20 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import LeftPanel from '@/components/dashboard/LeftPanel'
 import RightPanel from '@/components/dashboard/RightPanel'
+import Departments from '@/components/departments/Departments'
 import EmailRecipientsModal from '@/components/email/EmailRecipientsModal'
 import SearchProfile from '@/components/learning/SearchProfile'
 import Overview from '@/components/overview/Overview'
 import type { RateHandler } from '@/components/overview/RatingButtons'
+import ProjectBoard, { needsMyVote } from '@/components/projects/ProjectBoard'
 import { useProfiles } from '@/context/ProfileContext'
-import { api, type DashboardData, type Profile, type RankedTender } from '@/lib/api'
+import { api, type Member, type Profile, type Project, type RankedTender } from '@/lib/api'
 
 const TABS = [
   { id: 'overview', de: 'Übersicht', en: 'Overview' },
   { id: 'projects', de: 'Meine Projekte', en: 'My projects' },
+  { id: 'departments', de: 'Abteilungen', en: 'Departments' },
   { id: 'profile', de: 'Suchprofil', en: 'Search profile' },
 ] as const
 
@@ -26,22 +28,35 @@ export default function DashboardPage() {
 
   const [tab, setTab] = useState<(typeof TABS)[number]['id']>('overview')
   const [tenders, setTenders] = useState<RankedTender[] | null>(null)
-  const [projects, setProjects] = useState<DashboardData | null>(null)
+  const [projects, setProjects] = useState<Project[] | null>(null)
+  const [members, setMembers] = useState<Member[]>([])
+  const [lastScanAt, setLastScanAt] = useState<string>()
   const [error, setError] = useState('')
   const [showEmailModal, setShowEmailModal] = useState(false)
 
-  const loadProjects = useCallback(() => {
-    if (activeProfileId) api.dashboard.get(activeProfileId).then(setProjects).catch(() => {})
-  }, [activeProfileId])
+  const loadProjects = useCallback(async () => {
+    if (!activeProfileId) return
+    try {
+      setProjects(await api.projects.list(activeProfileId))
+    } catch {
+      setError(de ? 'Die Projekte konnten nicht geladen werden. Bitte die Seite neu laden.' : 'Could not load the projects. Please reload the page.')
+    }
+  }, [activeProfileId, de])
+
+  useEffect(() => {
+    api.dashboard.get().then(d => setLastScanAt(d.last_scrape_at)).catch(() => {})
+  }, [])
 
   useEffect(() => {
     if (!activeProfileId) return
     let current = true
     setTenders(null)
+    setProjects(null)
     setError('')
     api.tenders.overview(activeProfileId)
       .then(data => { if (current) setTenders(data) })
       .catch(() => { if (current) setError(de ? 'Die Ausschreibungen konnten nicht geladen werden. Bitte die Seite neu laden.' : 'Could not load the tenders. Please reload the page.') })
+    api.team.get(activeProfileId).then(team => { if (current) setMembers(team.members) }).catch(() => {})
     loadProjects()
     return () => { current = false }
   }, [activeProfileId, loadProjects, de])
@@ -64,7 +79,8 @@ export default function DashboardPage() {
   }
 
   const startWork = async (tender: RankedTender) => {
-    await api.tenders.setStatus(tender.id, { status: 'working_on', profile_id: activeProfileId })
+    if (!profile) return
+    await api.tenders.setStatus(tender.id, { status: 'working_on', profile_id: profile.id })
     patchTender(tender.id, { status: 'working_on' })
     loadProjects()
   }
@@ -79,8 +95,9 @@ export default function DashboardPage() {
     return <p className="p-6 text-sm text-gray-500">{de ? 'Laden...' : 'Loading...'}</p>
   }
 
-  const lastScan = projects?.last_scrape_at
-    && new Date(projects.last_scrape_at).toLocaleString(de ? 'de-DE' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' })
+  const openVotes = (projects ?? []).filter(p => needsMyVote(p, members)).length
+  const lastScan = lastScanAt
+    && new Date(lastScanAt).toLocaleString(de ? 'de-DE' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' })
 
   return (
     <div className="p-4 space-y-4">
@@ -117,6 +134,14 @@ export default function DashboardPage() {
               ${tab === x.id ? 'border-blue-600 text-gray-900' : 'border-transparent text-gray-500 hover:text-gray-900'}`}
           >
             {x[de ? 'de' : 'en']}
+            {x.id === 'projects' && openVotes > 0 && (
+              <span
+                className="ml-1.5 text-xs bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-full"
+                title={de ? 'Deine Zustimmung fehlt' : 'Your approval is missing'}
+              >
+                {openVotes}
+              </span>
+            )}
           </button>
         ))}
       </nav>
@@ -129,6 +154,7 @@ export default function DashboardPage() {
           profile={profile}
           tenders={tenders}
           onProfileChange={changeFocus}
+          onEditDepartments={() => setTab('departments')}
           onRate={rate}
           onWork={startWork}
         />
@@ -136,20 +162,27 @@ export default function DashboardPage() {
         <p className="text-sm text-gray-500">{de ? 'Ausschreibungen werden geladen...' : 'Loading tenders...'}</p>
       ))}
 
-      {tab === 'projects' && (
-        <div className="max-w-2xl">
-          <LeftPanel
-            workingOn={projects?.working_on ?? []}
-            interested={projects?.interested ?? []}
-            completed={projects?.completed ?? []}
-            profileId={profile.id}
-            loading={!projects}
-            onStatusChange={(id, status) => {
-              patchTender(id, { status: (status ?? undefined) as RankedTender['status'] })
-              loadProjects()
-            }}
-          />
-        </div>
+      {tab === 'projects' && (projects ? (
+        <ProjectBoard
+          profileId={profile.id}
+          projects={projects}
+          members={members}
+          onChanged={async (id, status) => {
+            if (status !== undefined) patchTender(id, { status: status ?? undefined })
+            await loadProjects()
+          }}
+        />
+      ) : !error && (
+        <p className="text-sm text-gray-500">{de ? 'Projekte werden geladen...' : 'Loading projects...'}</p>
+      ))}
+
+      {tab === 'departments' && (
+        <Departments
+          key={profile.id}
+          profile={profile}
+          tenders={tenders ?? []}
+          onSave={departments => updateProfile(profile.id, { departments })}
+        />
       )}
 
       {tab === 'profile' && (

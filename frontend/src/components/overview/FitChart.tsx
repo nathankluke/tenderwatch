@@ -3,7 +3,7 @@
 import type { KeyboardEvent } from 'react'
 import { useLocale } from 'next-intl'
 import type { RankedTender } from '@/lib/api'
-import { hasChangeOrders, PRIORITY_LABELS, priorityOf } from '@/lib/focus'
+import { FIT_LABELS, fitLevel, hasChangeOrders, PRIORITY_LABELS } from '@/lib/focus'
 import type { Profile } from '@/lib/api'
 
 const MIN_SCORE = 3
@@ -11,7 +11,7 @@ const COLUMN = 98
 const PER_ROW = 9
 const y = (rank: number) => 290 - (rank - MIN_SCORE * 10) * 3.8
 
-/** Score against region priority: the further up and right, the better the match. */
+/** Score against fit with the departments or region priority: the further up and right, the better the match. */
 export default function FitChart({
   tenders,
   profile,
@@ -31,7 +31,7 @@ export default function FitChart({
   // Dots with about the same score sit side by side, starting in the middle of the column
   const taken: Record<string, number> = {}
   const dots = shown.map(t => {
-    const column = priorityOf(t, profile)
+    const column = fitLevel(t, profile)
     const row = Math.round(t.rank / 3)
     const key = `${column}-${row}`
     const n = (taken[key] = (taken[key] ?? 0) + 1)
@@ -62,7 +62,7 @@ export default function FitChart({
           <g key={p}>
             <rect x={30 + p * COLUMN} y={12} width={COLUMN - 4} height={300} rx={6} fill="var(--chart-area)" />
             <text x={28 + p * COLUMN + COLUMN / 2} y={326} textAnchor="middle" fontSize={11} fill="var(--chart-text)">
-              {PRIORITY_LABELS[p][de ? 'de' : 'en']}
+              {(profile.departments.length ? FIT_LABELS : PRIORITY_LABELS)[p][de ? 'de' : 'en']}
             </text>
           </g>
         ))}

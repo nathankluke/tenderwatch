@@ -3,16 +3,19 @@
 import { useEffect, useState } from 'react'
 import { useLocale } from 'next-intl'
 import { createClient } from '@/lib/supabase/client'
+import TeamSettings from '@/components/team/TeamSettings'
 import { useProfiles } from '@/context/ProfileContext'
 import { api } from '@/lib/api'
 
 export default function SettingsPage() {
   const locale = useLocale()
   const de = locale === 'de'
-  const { activeProfileId } = useProfiles()
+  const { activeProfileId, profiles } = useProfiles()
+  const profile = profiles.find(p => p.id === activeProfileId)
   const [email, setEmail] = useState('')
   const [lastScan, setLastScan] = useState<string | null>(null)
   const [scanning, setScanning] = useState(false)
+  const [mailMsg, setMailMsg] = useState('')
   const [scanMsg, setScanMsg] = useState('')
 
   useEffect(() => {
@@ -26,6 +29,19 @@ export default function SettingsPage() {
       .then(d => setLastScan(d.last_scrape))
       .catch(() => {})
   }, [])
+
+  const sendTestEmail = async () => {
+    if (!activeProfileId) return
+    setMailMsg(de ? 'Wird gesendet...' : 'Sending...')
+    try {
+      const { email } = await api.profiles.testEmail(activeProfileId)
+      setMailMsg(de ? `Gesendet an ${email}. Bitte auch im Spam-Ordner nachsehen.` : `Sent to ${email}. Please check the spam folder too.`)
+    } catch (e) {
+      setMailMsg(e instanceof Error && e.message.includes('login')
+        ? (de ? 'Nicht gesendet: Der E-Mail-Anbieter lehnt das hinterlegte Passwort ab.' : 'Not sent: the mail provider refuses the stored password.')
+        : (de ? 'Die E-Mail konnte nicht gesendet werden.' : 'The email could not be sent.'))
+    }
+  }
 
   const triggerScan = async () => {
     setScanning(true)
@@ -56,6 +72,8 @@ export default function SettingsPage() {
         </p>
       </div>
 
+      {profile && <TeamSettings key={profile.id} profileId={profile.id} profileName={profile.name} />}
+
       {/* Manual scan */}
       <div className="bg-white rounded-2xl border border-gray-100 p-5 space-y-3">
         <h2 className="text-sm font-semibold text-gray-700">
@@ -80,6 +98,19 @@ export default function SettingsPage() {
           {scanning ? (de ? 'Scan läuft...' : 'Scanning...') : `▶ ${de ? 'Scan jetzt starten' : 'Start Scan Now'}`}
         </button>
         {scanMsg && <p className="text-sm">{scanMsg}</p>}
+      </div>
+
+      {/* Email */}
+      <div className="bg-white rounded-2xl border border-gray-100 p-5 space-y-3">
+        <h2 className="text-sm font-semibold text-gray-700">{de ? 'E-Mail-Report' : 'Email digest'}</h2>
+        <button
+          onClick={sendTestEmail}
+          disabled={!activeProfileId}
+          className="text-sm px-4 py-2 rounded-lg border border-gray-200 font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+        >
+          {de ? 'Test-E-Mail an mich senden' : 'Send me a test email'}
+        </button>
+        {mailMsg && <p className="text-sm" role="status">{mailMsg}</p>}
       </div>
 
       {/* Platform info */}

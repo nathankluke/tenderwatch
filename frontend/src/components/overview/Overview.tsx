@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react'
 import { useLocale } from 'next-intl'
 import { api, type Profile, type RankedTender } from '@/lib/api'
-import { isVisible, PROJECT_TYPES, sortValue, type View, VIEWS } from '@/lib/focus'
+import { departmentRegions, fitLevel, isVisible, PROJECT_TYPES, REACH_LABELS, sortValue, type View, VIEWS } from '@/lib/focus'
 import FitChart from './FitChart'
 import type { RateHandler } from './RatingButtons'
 import RegionMap from './RegionMap'
@@ -13,21 +13,24 @@ const PAGE_SIZE = 20
 const HIT_RATE_SIZE = 10
 
 export default function Overview({
-  profile,
+  profile: wholeProfile,
   tenders,
   onProfileChange,
+  onEditDepartments,
   onRate,
   onWork,
 }: {
   profile: Profile
   tenders: RankedTender[]
   onProfileChange: (changes: Partial<Profile>) => void
+  onEditDepartments: () => void
   onRate: RateHandler
   onWork: (tender: RankedTender) => void
 }) {
   const de = useLocale() === 'de'
   const lang = de ? 'de' : 'en'
   const [view, setView] = useState<View>('exact')
+  const [departmentId, setDepartmentId] = useState('')
   const [type, setType] = useState('')
   const [search, setSearch] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -36,13 +39,22 @@ export default function Overview({
   // Keep a tender in place after rating it, so a note can still be added
   const [justRated, setJustRated] = useState<Set<string>>(new Set())
 
+  // Looking at one department means the others don't count
+  const department = wholeProfile.departments.find(d => d.id === departmentId)
+  const profile = useMemo(
+    () => department ? { ...wholeProfile, departments: [department] } : wholeProfile,
+    [wholeProfile, department],
+  )
+  const hasDepartments = profile.departments.length > 0
+
   const matches = useMemo(() => {
     const words = search.trim().toLowerCase()
     return tenders
       .filter(t => (!type || t.analysis?.project_type === type)
+        && (!department || fitLevel(t, profile) > 0)
         && (!words || `${t.title} ${t.client} ${t.summary}`.toLowerCase().includes(words)))
       .sort((a, b) => sortValue(b, profile) - sortValue(a, profile))
-  }, [tenders, profile, type, search])
+  }, [tenders, profile, department, type, search])
 
   const visible = matches.filter(t => isVisible(t, profile, view))
   const visibleIds = new Set(visible.map(t => t.id))
@@ -92,6 +104,21 @@ export default function Overview({
             </button>
           ))}
         </div>
+        {wholeProfile.departments.length > 0 && (
+          <select
+            value={departmentId}
+            onChange={e => setDepartmentId(e.target.value)}
+            aria-label={de ? 'Abteilung' : 'Department'}
+            className="text-xs border border-gray-200 bg-white rounded-lg px-2.5 py-2"
+          >
+            <option value="">{de ? 'Alle Abteilungen' : 'All departments'}</option>
+            {wholeProfile.departments.map(d => (
+              <option key={d.id} value={d.id}>
+                {d.name} ({tenders.filter(t => isVisible(t, { ...wholeProfile, departments: [d] }, 'exact')).length})
+              </option>
+            ))}
+          </select>
+        )}
         <select
           value={type}
           onChange={e => setType(e.target.value)}
@@ -120,10 +147,24 @@ export default function Overview({
         <div className="space-y-4">
           <RegionMap
             tenders={tenders}
-            priorities={profile.region_priority}
-            onChange={region_priority => onProfileChange({ region_priority })}
+            {...(hasDepartments
+              ? {
+                priorities: departmentRegions(profile.departments),
+                labels: REACH_LABELS,
+                hint: de ? 'Ergibt sich aus den Abteilungen.' : 'Follows from the departments.',
+              }
+              : {
+                priorities: profile.region_priority,
+                hint: de ? 'Klick auf ein Land wechselt die Stufe.' : 'Click a state to change its level.',
+                onChange: region_priority => onProfileChange({ region_priority }),
+              })}
           />
-          <label className="flex gap-2 items-start bg-white rounded-xl border border-gray-100 p-4 text-xs text-gray-700 cursor-pointer">
+          <button onClick={onEditDepartments} className="text-xs text-blue-600 hover:underline">
+            {hasDepartments
+              ? (de ? 'Abteilungen bearbeiten' : 'Edit departments')
+              : (de ? 'Eigene Regionen und Leistungen je Abteilung einstellen' : 'Set regions and services per department')}
+          </button>
+          {!hasDepartments && <label className="flex gap-2 items-start bg-white rounded-xl border border-gray-100 p-4 text-xs text-gray-700 cursor-pointer">
             <input
               type="checkbox"
               checked={profile.show_change_orders}
@@ -133,7 +174,7 @@ export default function Overview({
             {de
               ? 'Nachtrags- und Vertragsmanagement auch in pausierten Regionen zeigen (remote möglich)'
               : 'Show change-order and contract management in paused regions too (can be done remotely)'}
-          </label>
+          </label>}
           <FitChart
             tenders={matches}
             profile={profile}

@@ -35,10 +35,15 @@ export default function Facts({
     [de ? 'Laufzeit' : 'Duration', duration],
     [de ? 'Wert' : 'Value', value],
     [de ? 'Personal' : 'Staff', analysis?.effort],
+    [de ? 'Arbeitsort' : 'Presence', {
+      vor_ort: de ? 'vor Ort gefordert' : 'on site required',
+      remote: de ? 'remote möglich' : 'remote possible',
+      nicht_genannt: '',
+    }[analysis?.presence ?? 'nicht_genannt']],
   ]
 
   return (
-    <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 text-xs">
+    <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-x-6 gap-y-1 text-xs">
       {rows.map(([name, text]) => (
         <div key={name} className="flex gap-2 min-w-0">
           <dt className="text-gray-500 w-20 flex-shrink-0">{name}</dt>

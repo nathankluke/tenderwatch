@@ -1,6 +1,7 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from middleware.auth import get_user_id
 from db.supabase_client import get_client
+from services.access import require_member
 from models.schemas import KeywordCreate
 
 router = APIRouter()
@@ -8,10 +9,9 @@ router = APIRouter()
 
 @router.get("/{profile_id}/keywords")
 async def list_keywords(profile_id: str, user_id: str = Depends(get_user_id)):
+    require_member(profile_id, user_id)
     client = get_client()
-    result = client.table("keywords").select("*").eq("profile_id", profile_id).eq(
-        "user_id", user_id
-    ).order("category").order("keyword").execute()
+    result = client.table("keywords").select("*").eq("profile_id", profile_id).order("category").order("keyword").execute()
     return result.data
 
 
@@ -22,12 +22,7 @@ async def add_keyword(
     user_id: str = Depends(get_user_id),
 ):
     client = get_client()
-    # Verify profile belongs to user
-    profile = client.table("profiles").select("id").eq("id", profile_id).eq(
-        "user_id", user_id
-    ).single().execute()
-    if not profile.data:
-        raise HTTPException(404, "Profil nicht gefunden")
+    require_member(profile_id, user_id)
 
     result = client.table("keywords").insert({
         "profile_id": profile_id,
@@ -46,10 +41,11 @@ async def delete_keyword(
     keyword_id: str,
     user_id: str = Depends(get_user_id),
 ):
+    require_member(profile_id, user_id)
     client = get_client()
     client.table("keywords").delete().eq("id", keyword_id).eq(
         "profile_id", profile_id
-    ).eq("user_id", user_id).execute()
+    ).execute()
 
 
 @router.post("/{profile_id}/keywords/approve")
@@ -60,12 +56,7 @@ async def approve_keywords(
 ):
     """Bulk-insert keywords that the user approved from a PDF extraction."""
     client = get_client()
-    # Verify profile
-    profile = client.table("profiles").select("id").eq("id", profile_id).eq(
-        "user_id", user_id
-    ).single().execute()
-    if not profile.data:
-        raise HTTPException(404, "Profil nicht gefunden")
+    require_member(profile_id, user_id)
 
     keywords = body.get("keywords", [])
     if not keywords:

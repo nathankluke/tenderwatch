@@ -4,7 +4,9 @@ import { useEffect, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import Facts from '@/components/overview/Facts'
+import Deadline from '@/components/ui/Deadline'
 import ScoreBadge from '@/components/ui/ScoreBadge'
+import { useProfiles } from '@/context/ProfileContext'
 import { api, type TenderDetail, type ExtractedKeyword } from '@/lib/api'
 
 export default function TenderDetailPage() {
@@ -16,12 +18,11 @@ export default function TenderDetailPage() {
   const [tender, setTender] = useState<TenderDetail | null>(null)
   const [extracting, setExtracting] = useState(false)
   const [extracted, setExtracted] = useState<ExtractedKeyword[]>([])
-  const [profileId, setProfileId] = useState<string | undefined>()
+  const { activeProfileId: profileId } = useProfiles()
 
   useEffect(() => {
-    api.tenders.get(tenderId).then(setTender)
-    api.profiles.list().then(p => { if (p.length > 0) setProfileId(p[0].id) })
-  }, [tenderId])
+    if (profileId) api.tenders.get(tenderId, profileId).then(setTender)
+  }, [tenderId, profileId])
 
   const handleExtract = async () => {
     if (!profileId) return
@@ -54,10 +55,6 @@ export default function TenderDetailPage() {
     )
   }
 
-  const deadline = tender.deadline
-    ? new Date(tender.deadline).toLocaleDateString(locale === 'de' ? 'de-DE' : 'en-GB')
-    : null
-
   return (
     <div className="max-w-3xl mx-auto space-y-4 py-6 px-4">
       {/* Back */}
@@ -83,13 +80,11 @@ export default function TenderDetailPage() {
           </div>
         </div>
 
+        <Deadline deadline={tender.deadline} phase={tender.facts?.phase} />
         <Facts client={tender.client} facts={tender.facts} analysis={tender.analysis} />
 
         <p className="text-xs text-gray-500">
-          {[
-            deadline && `${t('deadline')}: ${deadline}`,
-            tender.publication_date && `${locale === 'de' ? 'Veröffentlicht' : 'Published'}: ${new Date(tender.publication_date).toLocaleDateString(locale === 'de' ? 'de-DE' : 'en-GB')}`,
-          ].filter(Boolean).join(' · ')}
+          {tender.publication_date && `${locale === 'de' ? 'Veröffentlicht' : 'Published'}: ${new Date(tender.publication_date).toLocaleDateString(locale === 'de' ? 'de-DE' : 'en-GB')}`}
         </p>
 
         {/* Summary */}

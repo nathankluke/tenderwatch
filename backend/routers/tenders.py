@@ -3,6 +3,8 @@ from typing import Optional
 from middleware.auth import get_user_id
 from db.supabase_client import get_client
 from models.schemas import TenderRatingUpdate, TenderStatusUpdate
+from routers.projects import set_project_status
+from services.access import require_member
 from services.scoring_service import open_scores
 
 router = APIRouter()
@@ -21,14 +23,13 @@ async def list_tenders(
     client = get_client()
     columns = (
         "id, external_id, platform, title, client, deadline, "
-        "publication_date, summary, url, pdf_url, created_at"
+        "publication_date, summary, url, pdf_url, created_at, facts"
     )
 
     if profile_id:
         # Rank in the database: sorting single pages would hide the best matches
-        query = open_scores(profile_id, "score, matched_keywords", columns).eq(
-            "user_id", user_id
-        ).gte("score", min_score)
+        require_member(profile_id, user_id)
+        query = open_scores(profile_id, "score, matched_keywords", columns).gte("score", min_score)
         if platform:
             query = query.eq("tenders.platform", platform)
         if search:
@@ -58,10 +59,11 @@ async def list_tenders(
     if not tenders:
         return []
 
-    status_result = client.table("tender_status").select("tender_id, status").eq(
-        "user_id", user_id
-    ).in_("tender_id", [t["id"] for t in tenders]).execute()
-    status_map = {s["tender_id"]: s["status"] for s in status_result.data}
+    status_map = {}
+    if profile_id:
+        status_map = {s["tender_id"]: s["status"] for s in client.table("tender_status").select(
+            "tender_id, status"
+        ).eq("profile_id", profile_id).in_("tender_id", [t["id"] for t in tenders]).execute().data}
 
     return [{**t, "status": status_map.get(t["id"])} for t in tenders]
 
@@ -69,19 +71,20 @@ async def list_tenders(
 @router.get("/overview")
 async def overview(profile_id: str = Query(...), user_id: str = Depends(get_user_id)):
     """All open tenders of a profile with facts and ratings, best first; the UI filters them."""
+    require_member(profile_id, user_id)
     rows = open_scores(
         profile_id, "score, rank, reason, matched_keywords",
         "id, external_id, platform, title, client, deadline, publication_date, "
         "summary, url, pdf_url, created_at, facts, analysis",
-    ).eq("user_id", user_id).order("rank", desc=True).order("tender_id").limit(1000).execute().data
+    ).order("rank", desc=True).order("tender_id").limit(1000).execute().data
 
     client = get_client()
     ratings = {r["tender_id"]: r for r in client.table("tender_ratings").select(
         "tender_id, rating, note, rated_at"
-    ).eq("profile_id", profile_id).eq("user_id", user_id).execute().data}
+    ).eq("profile_id", profile_id).execute().data}
     statuses = {s["tender_id"]: s["status"] for s in client.table("tender_status").select(
         "tender_id, status"
-    ).eq("user_id", user_id).execute().data}
+    ).eq("profile_id", profile_id).execute().data}
 
     result = []
     for row in rows:
@@ -98,19 +101,22 @@ async def overview(profile_id: str = Query(...), user_id: str = Depends(get_user
 
 
 @router.get("/{tender_id}")
-async def get_tender(tender_id: str, user_id: str = Depends(get_user_id)):
+async def get_tender(
+    tender_id: str, profile_id: str = Query(...), user_id: str = Depends(get_user_id)
+):
+    require_member(profile_id, user_id)
     client = get_client()
     result = client.table("tenders").select("*").eq("id", tender_id).single().execute()
     if not result.data:
         raise HTTPException(404, "Ausschreibung nicht gefunden")
     tender = result.data
 
-    # Status
-    status_result = client.table("tender_status").select("status, notes").eq(
-        "tender_id", tender_id
-    ).eq("user_id", user_id).execute()
-    tender["status"] = status_result.data[0]["status"] if status_result.data else None
-    tender["notes"] = status_result.data[0].get("notes") if status_result.data else None
+    # What this profile's team knows about it
+    for table, columns in (("tender_status", ["status", "notes"]), ("tender_scores", ["score", "reason"])):
+        rows = client.table(table).select(", ".join(columns)).eq("tender_id", tender_id).eq(
+            "profile_id", profile_id
+        ).execute().data
+        tender.update(rows[0] if rows else dict.fromkeys(columns))
 
     return tender
 
@@ -121,35 +127,25 @@ async def set_status(
     body: TenderStatusUpdate,
     user_id: str = Depends(get_user_id),
 ):
-    client = get_client()
-    client.table("tender_status").upsert({
-        "tender_id": tender_id,
-        "user_id": user_id,
-        "profile_id": body.profile_id,
-        "status": body.status,
-        "notes": body.notes,
-        "updated_at": "now()",
-    }, on_conflict="tender_id,user_id").execute()
+    require_member(body.profile_id, user_id)
+    set_project_status(tender_id, body.profile_id, user_id, body.status)
     return {"status": body.status}
 
 
 @router.delete("/{tender_id}/status", status_code=204)
-async def remove_status(tender_id: str, user_id: str = Depends(get_user_id)):
-    client = get_client()
-    client.table("tender_status").delete().eq("tender_id", tender_id).eq(
-        "user_id", user_id
+async def remove_status(
+    tender_id: str, profile_id: str = Query(...), user_id: str = Depends(get_user_id)
+):
+    require_member(profile_id, user_id)
+    get_client().table("tender_status").delete().eq("tender_id", tender_id).eq(
+        "profile_id", profile_id
     ).execute()
 
 
 @router.put("/{tender_id}/rating")
 async def rate(tender_id: str, body: TenderRatingUpdate, user_id: str = Depends(get_user_id)):
-    client = get_client()
-    if not client.table("profiles").select("id").eq("id", body.profile_id).eq(
-        "user_id", user_id
-    ).execute().data:
-        raise HTTPException(404, "Profil nicht gefunden")
-
-    client.table("tender_ratings").upsert({
+    require_member(body.profile_id, user_id)
+    get_client().table("tender_ratings").upsert({
         "tender_id": tender_id,
         "profile_id": body.profile_id,
         "user_id": user_id,
@@ -164,30 +160,28 @@ async def rate(tender_id: str, body: TenderRatingUpdate, user_id: str = Depends(
 async def remove_rating(
     tender_id: str, profile_id: str = Query(...), user_id: str = Depends(get_user_id)
 ):
+    require_member(profile_id, user_id)
     get_client().table("tender_ratings").delete().eq("tender_id", tender_id).eq(
         "profile_id", profile_id
-    ).eq("user_id", user_id).execute()
+    ).execute()
     return {"status": _sync_interested(tender_id, user_id, profile_id, False)}
 
 
 def _sync_interested(tender_id: str, user_id: str, profile_id: str, fits: bool) -> Optional[str]:
     """Lists fitting tenders as 'interested' unless work on them has already begun."""
     client = get_client()
-    current = client.table("tender_status").select("status").eq("tender_id", tender_id).eq(
-        "user_id", user_id
-    ).execute().data
+    key = {"tender_id": tender_id, "profile_id": profile_id}
+    current = client.table("tender_status").select("status").match(key).execute().data
     status = current[0]["status"] if current else None
 
     if fits and status is None:
-        client.table("tender_status").insert({
-            "tender_id": tender_id, "user_id": user_id,
-            "profile_id": profile_id, "status": "interested",
-        }).execute()
+        set_project_status(tender_id, profile_id, user_id, "interested")
         return "interested"
     if not fits and status == "interested":
-        client.table("tender_status").delete().eq("tender_id", tender_id).eq(
-            "user_id", user_id
-        ).execute()
+        votes = client.table("tender_votes").select("user_id").match(key).execute().data
+        if any(v["user_id"] != user_id for v in votes):
+            return status  # others have already given their opinion, so only they end it together
+        client.table("tender_status").delete().match(key).execute()
         return None
     return status
 
@@ -202,6 +196,7 @@ async def extract_keywords_from_tender(
     'Send Bekanntmachung' button: extracts keywords from this tender's
     description/summary and returns them for user approval.
     """
+    require_member(profile_id, user_id)
     client = get_client()
     tender = client.table("tenders").select(
         "title, client, description, summary"

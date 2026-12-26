@@ -2,7 +2,8 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { useLocale, useTranslations } from 'next-intl'
+import { useLocale } from 'next-intl'
+import Deadline from '@/components/ui/Deadline'
 import ScoreBadge from '@/components/ui/ScoreBadge'
 import { api, type Tender } from '@/lib/api'
 
@@ -22,17 +23,17 @@ export default function TenderCard({
   profileId?: string
   onStatusChange?: (id: string, status: string | null) => void
 }) {
-  const t = useTranslations('tenders')
   const locale = useLocale()
   const [status, setStatus] = useState<string | null>(tender.status ?? null)
   const [loading, setLoading] = useState(false)
   const [showCompleteMenu, setShowCompleteMenu] = useState(false)
 
   const handleStatus = async (newStatus: string) => {
+    if (!profileId) return
     setLoading(true)
     try {
       if (status === newStatus) {
-        await api.tenders.removeStatus(tender.id)
+        await api.tenders.removeStatus(tender.id, profileId)
         setStatus(null)
         onStatusChange?.(tender.id, null)
       } else {
@@ -47,10 +48,6 @@ export default function TenderCard({
       setShowCompleteMenu(false)
     }
   }
-
-  const deadline = tender.deadline
-    ? new Date(tender.deadline).toLocaleDateString(locale === 'de' ? 'de-DE' : 'en-GB')
-    : null
 
   const statusLabel = status ? STATUS_LABELS[status] : null
 
@@ -76,11 +73,6 @@ export default function TenderCard({
             >
               {tender.platform}
             </span>
-            {deadline && (
-              <span className="text-xs text-gray-500">
-                {t('deadline')}: <strong>{deadline}</strong>
-              </span>
-            )}
             {statusLabel && (
               <span className={`text-xs px-2 py-0.5 rounded-full font-medium
                 ${status === 'interested' ? 'bg-amber-100 text-amber-700' :
@@ -103,8 +95,10 @@ export default function TenderCard({
             <p className="text-xs text-gray-500 mt-0.5 truncate">{tender.client}</p>
           )}
 
+          <div className="mt-1.5"><Deadline deadline={tender.deadline} phase={tender.facts?.phase} /></div>
+
           {tender.summary && (
-            <p className="text-xs text-gray-600 mt-1.5 line-clamp-2 italic">{tender.summary}</p>
+            <p className="text-xs text-gray-600 mt-1.5">{tender.summary}</p>
           )}
 
           {tender.matched_keywords && tender.matched_keywords.length > 0 && (

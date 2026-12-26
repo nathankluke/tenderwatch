@@ -3,6 +3,7 @@ Daily email digest per profile.
 Adapted from TenderWatch v2 mailer to work with Supabase data.
 """
 
+import html
 import os
 import smtplib
 import json
@@ -12,9 +13,16 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
 from db.supabase_client import get_client
-from services.regions import in_focus, sort_value
+from services.regions import department_fit, in_focus, sort_value
 
 logger = logging.getLogger(__name__)
+
+PHASES = {
+    "angebot": "Angebotsphase",
+    "teilnahme": "Präqualifikation (Teilnahmeantrag)",
+    "interesse": "Interessensabfrage",
+    "vorinformation": "Vorinformation",
+}
 
 
 async def send_digests():
@@ -26,7 +34,7 @@ async def send_digests():
 
     # Get all profiles with email enabled + user email
     profiles_result = client.table("profiles").select(
-        "id, name, user_id, region_priority, show_change_orders"
+        "id, name, user_id, region_priority, show_change_orders, departments"
     ).eq("daily_email_enabled", True).execute()
 
     for profile in profiles_result.data:
@@ -52,8 +60,8 @@ async def send_digests():
             except Exception as e:
                 logger.warning(f"Konnte E-Mail-Verteiler nicht laden: {e}")
 
-            html = _build_html(tenders, profile["name"])
-            _send_smtp(recipients, f"TenderWatch – {profile['name']} – {datetime.now().strftime('%d.%m.%Y')}", html)
+            body = _build_html(tenders, profile["name"])
+            _send_smtp(recipients, f"TenderWatch – {profile['name']} – {datetime.now().strftime('%d.%m.%Y')}", body)
             logger.info(f"Digest versendet an {', '.join(recipients)} für Profil '{profile['name']}'")
 
         except Exception as e:
@@ -85,6 +93,8 @@ def _get_todays_tenders(profile: dict, min_score: int = 5, limit: int = 25) -> l
         for s in scores
     ]
     rows = [r for r in rows if in_focus(r, profile)]
+    for r in rows:
+        r["departments"] = [d["name"] for d in profile["departments"] if department_fit(r, d)]
     return sorted(rows, key=lambda r: sort_value(r, profile), reverse=True)[:limit]
 
 
@@ -102,6 +112,8 @@ def _build_html(tenders: list, profile_name: str) -> str:
         score = t.get("score", 0)
         farbe = _score_color(score)
         kws = ", ".join(t.get("matched_keywords") or [])
+        departments = ", ".join(html.escape(d) for d in t["departments"])
+        phase = PHASES.get((t.get("facts") or {}).get("phase"), "Phase nicht angegeben")
         links = ""
         if t.get("url"):
             links += f'<a href="{t["url"]}" style="color:#2563eb">Details</a>'
@@ -118,11 +130,12 @@ def _build_html(tenders: list, profile_name: str) -> str:
             <div style="font-weight:600">{t.get('title','')}</div>
             <div style="color:#6b7280;font-size:12px">{t.get('client','') or ''} · {t.get('platform','')}</div>
             {"<div style='color:#374151;font-size:12px;margin-top:4px'>" + t.get('summary','') + "</div>" if t.get('summary') else ""}
+            {"<div style='font-size:12px;color:#374151;margin-top:4px'>Abteilung: " + departments + "</div>" if departments else ""}
             {"<div style='font-size:11px;color:#6b7280;margin-top:4px'>Keywords: " + kws + "</div>" if kws else ""}
             {"<div style='margin-top:6px;font-size:12px'>" + links + "</div>" if links else ""}
           </td>
-          <td style="padding:10px;color:#6b7280;font-size:12px;white-space:nowrap">
-            {t.get('deadline','') or '–'}
+          <td style="padding:10px;color:#6b7280;font-size:12px">
+            {phase}<br>{t.get('deadline','') or '–'}
           </td>
         </tr>"""
 
@@ -152,6 +165,10 @@ def _build_html(tenders: list, profile_name: str) -> str:
 </body></html>"""
 
 
+def send_test(email: str):
+    _send_smtp([email], "TenderWatch – Test", "<p>Der E-Mail-Versand von TenderWatch funktioniert.</p>")
+
+
 def _send_smtp(recipients: list, subject: str, html: str):
     host = os.getenv("SMTP_HOST", "smtp.gmail.com")
     port = int(os.getenv("SMTP_PORT", "587"))
@@ -159,8 +176,7 @@ def _send_smtp(recipients: list, subject: str, html: str):
     password = os.getenv("SMTP_PASS", "")
 
     if not user or not password:
-        logger.error("SMTP nicht konfiguriert")
-        return
+        raise RuntimeError("SMTP nicht konfiguriert")
 
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
@@ -169,7 +185,7 @@ def _send_smtp(recipients: list, subject: str, html: str):
     msg.attach(MIMEText("TenderWatch – Bitte HTML-Ansicht verwenden.", "plain", "utf-8"))
     msg.attach(MIMEText(html, "html", "utf-8"))
 
-    with smtplib.SMTP(host, port) as server:
+    with smtplib.SMTP(host, port, timeout=30) as server:
         server.starttls()
         server.login(user, password)
         server.sendmail(user, recipients, msg.as_string())

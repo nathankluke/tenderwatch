@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from middleware.auth import get_user_id
 from db.supabase_client import get_client
+from services.access import require_member
 from models.schemas import EmailRecipientCreate
 
 router = APIRouter()
@@ -11,12 +12,7 @@ router = APIRouter()
 @router.get("/{profile_id}/email-recipients")
 async def list_recipients(profile_id: str, user_id: str = Depends(get_user_id)):
     client = get_client()
-    # Verify profile ownership
-    profile = client.table("profiles").select("id").eq("id", profile_id).eq(
-        "user_id", user_id
-    ).single().execute()
-    if not profile.data:
-        raise HTTPException(404, "Profil nicht gefunden")
+    require_member(profile_id, user_id)
 
     result = client.table("email_recipients").select("*").eq(
         "profile_id", profile_id
@@ -31,12 +27,7 @@ async def add_recipient(
     user_id: str = Depends(get_user_id),
 ):
     client = get_client()
-    # Verify profile ownership
-    profile = client.table("profiles").select("id").eq("id", profile_id).eq(
-        "user_id", user_id
-    ).single().execute()
-    if not profile.data:
-        raise HTTPException(404, "Profil nicht gefunden")
+    require_member(profile_id, user_id)
 
     try:
         result = client.table("email_recipients").insert({
@@ -58,7 +49,8 @@ async def remove_recipient(
     recipient_id: str,
     user_id: str = Depends(get_user_id),
 ):
+    require_member(profile_id, user_id)
     client = get_client()
     client.table("email_recipients").delete().eq(
         "id", recipient_id
-    ).eq("profile_id", profile_id).eq("user_id", user_id).execute()
+    ).eq("profile_id", profile_id).execute()

@@ -26,14 +26,52 @@ def priority(regions: list[str], region_priority: dict) -> int:
     return max(values, default=NORMAL)
 
 
+def _reaches(reach: str | None, regions: list[str]) -> bool:
+    """Whether a service that is offered everywhere or in Germany covers a tender's location."""
+    return reach == "all" or (reach == "de" and (not regions or any(r[:2] == "DE" for r in regions)))
+
+
+def department_fit(row: dict, department: dict) -> int:
+    """2 = the main service fits, 1 = only a part of the contract fits, 0 = nothing does."""
+    regions = (row.get("facts") or {}).get("regions", [])
+    analysis = row.get("analysis") or {}
+    types = department["project_types"]
+    if types and analysis.get("project_type") not in types:
+        return 0
+
+    states = [s for r in regions for s in STATES.get(r, [r])]
+    at_home = not states or any(s in department["regions"] for s in states)
+    if not analysis:
+        return int(at_home)  # not analysed yet, so the services are unknown
+
+    fitting = [
+        s for s in analysis["scopes"]
+        if s in department["scopes"] and (at_home or _reaches(department["scopes"][s], regions))
+    ]
+    if not fitting:
+        return 0
+    if not at_home and analysis.get("presence") == "vor_ort":
+        return 1
+    return 2 if analysis.get("main_scope", fitting[0]) in fitting else 1
+
+
+def fit_level(row: dict, profile: dict) -> int:
+    """0-2, from the departments if there are any, otherwise from the priority of the region."""
+    if profile["departments"]:
+        return max(department_fit(row, d) for d in profile["departments"])
+    return priority((row.get("facts") or {}).get("regions", []), profile["region_priority"])
+
+
 def in_focus(row: dict, profile: dict) -> bool:
     if row.get("rating") in ("spaeter", "passt_nicht"):
         return False
-    if priority((row.get("facts") or {}).get("regions", []), profile["region_priority"]) > PAUSED:
+    if fit_level(row, profile) > 0:
         return True
-    return profile["show_change_orders"] and "nachtrag" in (row.get("analysis") or {}).get("scopes", [])
+    return (
+        not profile["departments"] and profile["show_change_orders"]
+        and "nachtrag" in (row.get("analysis") or {}).get("scopes", [])
+    )
 
 
 def sort_value(row: dict, profile: dict) -> int:
-    regions = (row.get("facts") or {}).get("regions", [])
-    return row["rank"] + 10 * (priority(regions, profile["region_priority"]) - NORMAL)
+    return row["rank"] + 10 * (fit_level(row, profile) - NORMAL)

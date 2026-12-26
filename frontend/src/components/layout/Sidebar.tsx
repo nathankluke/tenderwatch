@@ -214,15 +214,17 @@ export default function Sidebar() {
                         <path d="M11.5 1.5l3 3L5 14H2v-3z" strokeLinecap="round" strokeLinejoin="round"/>
                       </svg>
                     </button>
-                    <button
-                      onClick={e => { e.stopPropagation(); setConfirmDeleteId(profile.id) }}
-                      className="text-blue-300 hover:text-red-400 p-0.5 rounded transition-colors"
-                      title={locale === 'de' ? 'Loeschen' : 'Delete'}
-                    >
-                      <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-                        <path d="M4 4l8 8M12 4l-8 8" strokeLinecap="round"/>
-                      </svg>
-                    </button>
+                    {profile.role === 'owner' && (
+                      <button
+                        onClick={e => { e.stopPropagation(); setConfirmDeleteId(profile.id) }}
+                        className="text-blue-300 hover:text-red-400 p-0.5 rounded transition-colors"
+                        title={locale === 'de' ? 'Loeschen' : 'Delete'}
+                      >
+                        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+                          <path d="M4 4l8 8M12 4l-8 8" strokeLinecap="round"/>
+                        </svg>
+                      </button>
+                    )}
                   </div>
                 </button>
               )}

@@ -13,8 +13,7 @@ const intlMiddleware = createIntlMiddleware({
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl
-  const isLoginPage = pathname.includes('/login')
-  const isPublicPath = isLoginPage || pathname === '/'
+  const isPublicPath = pathname === '/' || /^\/(de|en)\/(login|invite)\/?$/.test(pathname)
 
   // Run intl middleware first
   const intlResponse = intlMiddleware(request)

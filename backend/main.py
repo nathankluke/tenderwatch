@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
 
-from routers import profiles, keywords, tenders, dashboard, uploads, internal, email_recipients
+from routers import profiles, keywords, tenders, dashboard, uploads, internal, email_recipients, members, projects
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO)
@@ -41,6 +41,9 @@ app.include_router(dashboard.router, prefix="/dashboard", tags=["dashboard"])
 app.include_router(uploads.router, prefix="/profiles", tags=["uploads"])
 app.include_router(internal.router, prefix="/internal", tags=["internal"])
 app.include_router(email_recipients.router, prefix="/profiles", tags=["email_recipients"])
+app.include_router(members.router, prefix="/profiles", tags=["members"])
+app.include_router(members.invites_router, prefix="/invites", tags=["members"])
+app.include_router(projects.router, prefix="/projects", tags=["projects"])
 
 
 @app.get("/health")

@@ -23,6 +23,11 @@ PRIMARY_CPV = [
 
 MAX_KEYWORDS = 40
 
+# Calls for tenders, calls for expressions of interest and prior information
+NOTICE_TYPES = "cn-standard, pin-cfc-standard, pin-only"
+# Procedures in which a tender deadline is really the next step
+ONE_STAGE = ("open", "neg-wo-call", "oth-single")
+
 
 class TEDScraper(BaseScraper):
     PLATFORM_NAME = "TED Europa"
@@ -37,6 +42,9 @@ class TEDScraper(BaseScraper):
         "classification-cpv",
         "deadline-receipt-tender-date-lot",
         "deadline-receipt-request-date-lot",
+        "deadline-receipt-expressions-date-lot",
+        "notice-type",
+        "procedure-type",
         "description-lot",
         "description-proc",
         "title-lot",
@@ -100,7 +108,7 @@ class TEDScraper(BaseScraper):
         """Suche nach bestimmten Auftraggebern."""
         buyer_clauses = " OR ".join(f'buyer-name ~ "{b}"' for b in buyers)
         query = (
-            f'notice-type = cn-standard '
+            f'notice-type IN ({NOTICE_TYPES}) '
             f'AND publication-date >= today(-{days_back}) '
             f'AND ({buyer_clauses})'
         )
@@ -109,7 +117,7 @@ class TEDScraper(BaseScraper):
     def _search_keyword(self, keyword: str, days_back: int) -> list[Tender]:
         """Suche nach einem Keyword in DE/AT Ausschreibungen."""
         query = (
-            f'notice-type = cn-standard '
+            f'notice-type IN ({NOTICE_TYPES}) '
             f'AND organisation-country-buyer IN (DEU, AUT) '
             f'AND publication-date >= today(-{days_back}) '
             f'AND (notice-title ~ "{keyword}" OR description-lot ~ "{keyword}")'
@@ -120,7 +128,7 @@ class TEDScraper(BaseScraper):
         """Suche nach CPV-Codes in DE/AT."""
         cpv_str = ", ".join(cpv_codes)
         query = (
-            f'notice-type = cn-standard '
+            f'notice-type IN ({NOTICE_TYPES}) '
             f'AND organisation-country-buyer IN (DEU, AUT) '
             f'AND publication-date >= today(-{days_back}) '
             f'AND classification-cpv IN ({cpv_str})'
@@ -184,16 +192,7 @@ class TEDScraper(BaseScraper):
 
         pub_date = self.parse_date(notice.get("publication-date", ""))
 
-        # Two-stage procedures only have a deadline for requests to participate
-        deadlines = (
-            notice.get("deadline-receipt-tender-date-lot")
-            or notice.get("deadline-receipt-request-date-lot")
-        )
-        deadline = ""
-        if deadlines and isinstance(deadlines, list):
-            valid = [d for d in deadlines if d and d != "-"]
-            if valid:
-                deadline = self.parse_date(valid[0])
+        deadline, phase = self._parse_deadline(notice)
 
         # Links
         detail_url = f"https://ted.europa.eu/de/notice/-/detail/{pub_number}"
@@ -228,8 +227,25 @@ class TEDScraper(BaseScraper):
             pdf_url=pdf_url,
             country="DE",
             cpv_codes=cpv_list,
-            facts=self._parse_facts(notice),
+            facts={**self._parse_facts(notice), **({"phase": phase} if phase else {})},
         )
+
+    @classmethod
+    def _parse_deadline(cls, notice: dict) -> tuple[str, str]:
+        """Next deadline and the phase it belongs to; no phase if TED does not make it clear."""
+        def earliest(kind: str) -> str:
+            dates = notice.get(f"deadline-receipt-{kind}-date-lot") or []
+            dates = dates if isinstance(dates, list) else [dates]
+            return min((cls.parse_date(d) for d in dates if d and d != "-"), default="")
+
+        if notice.get("notice-type") == "pin-only":
+            return "", "vorinformation"
+        if expressions := earliest("expressions"):
+            return expressions, "interesse"
+        if request := earliest("request"):
+            return request, "teilnahme"
+        tender = earliest("tender")
+        return tender, "angebot" if tender and notice.get("procedure-type") in ONE_STAGE else ""
 
     @classmethod
     def _parse_facts(cls, notice: dict) -> dict:

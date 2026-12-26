@@ -124,12 +124,14 @@ export default function ProfilesPage() {
                     {t('keywords')} →
                   </Link>
                   {/* Delete */}
-                  <button
-                    onClick={() => deleteProfile(profile.id)}
-                    className="text-gray-300 hover:text-red-400 text-sm"
-                  >
-                    🗑
-                  </button>
+                  {profile.role === 'owner' && (
+                    <button
+                      onClick={() => deleteProfile(profile.id)}
+                      className="text-gray-300 hover:text-red-400 text-sm"
+                    >
+                      🗑
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

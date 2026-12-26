@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException
 from typing import Optional
 from middleware.auth import get_user_id
 from db.supabase_client import get_client
+from services.access import require_member
 
 router = APIRouter()
 BUCKET = "pdf-uploads"
@@ -21,12 +22,7 @@ async def upload_pdf(
 
     client = get_client()
 
-    # Verify profile
-    profile = client.table("profiles").select("id").eq("id", profile_id).eq(
-        "user_id", user_id
-    ).single().execute()
-    if not profile.data:
-        raise HTTPException(404, "Profil nicht gefunden")
+    require_member(profile_id, user_id)
 
     # Upload to Supabase Storage
     file_bytes = await file.read()
@@ -92,6 +88,7 @@ async def approve_pdf_keywords(
     user_id: str = Depends(get_user_id),
 ):
     """Save the user-approved keywords from a PDF upload."""
+    require_member(profile_id, user_id)
     client = get_client()
     keywords = body.get("keywords", [])
 
@@ -114,7 +111,7 @@ async def approve_pdf_keywords(
 
     client.table("pdf_uploads").update({"status": "approved"}).eq(
         "id", upload_id
-    ).execute()
+    ).eq("profile_id", profile_id).execute()
     return {"saved": len(keywords)}
 
 
@@ -125,12 +122,13 @@ async def delete_upload(
     user_id: str = Depends(get_user_id),
 ):
     """Delete a PDF upload and its associated extracted keywords."""
+    require_member(profile_id, user_id)
     client = get_client()
 
     # Get the upload record
     upload = client.table("pdf_uploads").select("*").eq(
         "id", upload_id
-    ).eq("profile_id", profile_id).eq("user_id", user_id).single().execute()
+    ).eq("profile_id", profile_id).single().execute()
 
     if not upload.data:
         raise HTTPException(404, "Upload nicht gefunden")
@@ -157,10 +155,11 @@ async def delete_upload(
 
 @router.get("/{profile_id}/uploads")
 async def list_uploads(profile_id: str, user_id: str = Depends(get_user_id)):
+    require_member(profile_id, user_id)
     client = get_client()
     result = client.table("pdf_uploads").select(
         "id, filename, project_name, storage_path, status, created_at, extracted_keywords"
-    ).eq("profile_id", profile_id).eq("user_id", user_id).order(
+    ).eq("profile_id", profile_id).order(
         "created_at", desc=True
     ).execute()
     return result.data

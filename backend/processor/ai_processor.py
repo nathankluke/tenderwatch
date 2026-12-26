@@ -48,12 +48,14 @@ BEGRÜNDUNG: ein kurzer Satz, warum die Ausschreibung passt oder nicht passt.
 
 PROJEKTDATEN, nur was im Text steht, nichts schätzen:
 - projektart: das Bauwerk, um das es hauptsächlich geht
-- leistungen: alle ausgeschriebenen Leistungen
+- hauptleistung: die Leistung, die den größten Teil des Auftrags ausmacht
+- leistungen: alle ausgeschriebenen Leistungen, einschließlich der Hauptleistung
+- ort: "vor_ort", wenn der Text Anwesenheit auf der Baustelle oder beim Auftraggeber ausdrücklich verlangt (Bauüberwachung als Leistung allein genügt nicht); "remote", wenn er Arbeit aus der Ferne ausdrücklich erlaubt; sonst "nicht_genannt"
 - personal: geforderter oder beschriebener Personalaufwand, z. B. "17 Personen, davon 2 Bauoberleiter" oder "ca. 0,5 Vollzeitstellen"; sonst leer
 - wert: Auftragswert oder Baukosten mit Einheit, z. B. "Baukosten ca. 12 Mio. EUR"; sonst leer
 - laufzeit: Zeitraum oder Dauer, z. B. "März 2027 bis Ende 2029"; sonst leer
 
-ZUSAMMENFASSUNG: höchstens 20 deutsche Wörter; nenne Leistung und Projekt.
+ZUSAMMENFASSUNG: zwei nüchterne deutsche Sätze, zusammen höchstens 55 Wörter. Der erste sagt, welche Leistungen der Bieter für welches Bauwerk erbringen soll. Der zweite nennt konkrete Einzelheiten der Leistung, z. B. Leistungsphasen, Teilaufgaben, Lose oder Optionen. Beginne direkt mit der Leistung, z. B. "Örtliche Bauüberwachung und Bauoberleitung für den Ersatzneubau ...", nicht mit "Der Bieter soll". Ohne Wertung und ohne Aussage zur Passung. Gibt der Text keine Einzelheiten her, schreibe nur den ersten Satz und erwähne nicht, dass etwas fehlt.
 
 SUCHPROFIL:
 {search_profile}
@@ -81,7 +83,9 @@ PROPERTIES = {
     "passung": {"type": "integer", "enum": list(range(-10, 11))},
     "begruendung": {"type": "string"},
     "projektart": {"type": "string", "enum": PROJECT_TYPES},
+    "hauptleistung": {"type": "string", "enum": SCOPES},
     "leistungen": {"type": "array", "items": {"type": "string", "enum": SCOPES}},
+    "ort": {"type": "string", "enum": ["vor_ort", "remote", "nicht_genannt"]},
     "personal": {"type": "string"},
     "wert": {"type": "string"},
     "laufzeit": {"type": "string"},
@@ -163,7 +167,9 @@ def ai_process_tender(tender: Tender, search_profile: str = "", examples: str = 
             "summary": r["summary"],
             "analysis": {
                 "project_type": r["projektart"],
-                "scopes": list(dict.fromkeys(r["leistungen"])),
+                "scopes": list(dict.fromkeys([r["hauptleistung"], *r["leistungen"]])),
+                "main_scope": r["hauptleistung"],
+                "presence": r["ort"],
                 "effort": r["personal"],
                 "value": r["wert"],
                 "duration": r["laufzeit"],

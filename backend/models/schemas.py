@@ -11,6 +11,19 @@ class ProfileCreate(BaseModel):
     name: str
     description: Optional[str] = None
 
+Scope = Literal[
+    "nachtrag", "bauueberwachung", "projektsteuerung", "planung",
+    "fachueberwachung", "bau_lieferung", "betrieb_it", "sonstiges",
+]
+
+class Department(BaseModel):
+    id: str = Field(max_length=40)
+    name: str = Field(min_length=1, max_length=80)
+    regions: List[str] = Field(max_length=30)  # home regions, NUTS codes
+    # Offered services and how far each reaches: home regions, Germany or everywhere
+    scopes: Dict[Scope, Literal["home", "de", "all"]]
+    project_types: List[str] = Field([], max_length=20)  # empty = all
+
 class ProfileUpdate(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
@@ -18,6 +31,7 @@ class ProfileUpdate(BaseModel):
     search_profile: Optional[str] = Field(None, max_length=4000)
     region_priority: Optional[Dict[str, Literal[0, 1, 2]]] = None
     show_change_orders: Optional[bool] = None
+    departments: Optional[List[Department]] = Field(None, max_length=20)
 
 class Profile(BaseModel):
     id: str
@@ -72,9 +86,8 @@ class TenderDetail(TenderSummary):
 
 
 class TenderStatusUpdate(BaseModel):
-    status: str               # 'interested' | 'working_on' | 'dismissed'
-    profile_id: Optional[str] = None
-    notes: Optional[str] = None
+    status: Literal["interested", "working_on", "dismissed", "bid", "no_bid"]
+    profile_id: str
 
 
 class TenderRatingUpdate(BaseModel):
@@ -83,12 +96,36 @@ class TenderRatingUpdate(BaseModel):
     note: Optional[str] = Field(None, max_length=1000)
 
 
+# ─── Projects and team ──────────────────────────────────────────────────────
+
+class ProjectUpdate(BaseModel):
+    profile_id: str
+    priority: Optional[Literal[1, 2, 3, 4]] = None
+    vote_until: Optional[date] = None
+    notes: Optional[str] = Field(None, max_length=4000)
+    assignees: Optional[List[str]] = None
+
+class VoteUpdate(BaseModel):
+    profile_id: str
+    approve: bool
+    comment: Optional[str] = Field(None, max_length=1000)
+
+class MemberUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+class InviteCreate(MemberUpdate):
+    email: EmailStr
+
+class InviteToken(BaseModel):
+    token: str = Field(max_length=100)
+
+class InviteAccept(InviteToken, MemberUpdate):
+    password: str = Field(min_length=8, max_length=72)
+
+
 # ─── Dashboard ──────────────────────────────────────────────────────────────
 
 class DashboardResponse(BaseModel):
-    working_on: List[TenderSummary]
-    interested: List[TenderSummary]
-    recent_tenders: List[TenderSummary]
     last_scrape_at: Optional[datetime]
     last_scrape_status: Optional[str]
 

@@ -12,22 +12,30 @@ const TEXT = ['var(--map-paused-text)', 'var(--map-normal-text)', 'var(--map-pre
 export default function RegionMap({
   tenders,
   priorities,
+  labels = PRIORITY_LABELS,
+  levels = [0, 1, 2],
+  hint,
   onChange,
 }: {
   tenders: RankedTender[]
   priorities: Record<string, Priority>
-  onChange: (priorities: Record<string, Priority>) => void
+  labels?: { de: string; en: string }[]
+  /** The levels a click goes through, lowest first */
+  levels?: Priority[]
+  hint: string
+  /** Without it the map only shows the levels */
+  onChange?: (priorities: Record<string, Priority>) => void
 }) {
   const de = useLocale() === 'de'
-  const label = (p: Priority) => PRIORITY_LABELS[p][de ? 'de' : 'en']
+  const label = (p: Priority) => labels[p][de ? 'de' : 'en']
   const priority = (region: string) => priorities[region] ?? 1
   const count = (region: string) => tenders.filter(t => t.facts.regions?.includes(region)).length
 
   const cycle = (region: string) =>
-    onChange({ ...priorities, [region]: ((priority(region) + 1) % 3) as Priority })
+    onChange?.({ ...priorities, [region]: levels[(levels.indexOf(priority(region)) + 1) % levels.length] })
 
   const setCountry = (country: string, value: Priority) =>
-    onChange({ ...priorities, ...Object.fromEntries(statesOf(country).map(s => [s, value])) })
+    onChange?.({ ...priorities, ...Object.fromEntries(statesOf(country).map(s => [s, value])) })
 
   const onKey = (region: string) => (e: KeyboardEvent) => {
     if (e.key === 'Enter' || e.key === ' ') {
@@ -40,10 +48,10 @@ export default function RegionMap({
     const paused = statesOf(country).every(s => priority(s) === 0)
     return (
       <button
-        onClick={() => setCountry(country, paused ? 1 : 0)}
+        onClick={() => setCountry(country, paused ? levels[1] : 0)}
         className="text-xs px-2.5 py-1 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50"
       >
-        {name} {paused ? (de ? 'wieder zeigen' : 'show again') : (de ? 'pausieren' : 'pause')}
+        {name} {paused ? (de ? 'auswählen' : 'select') : (de ? 'abwählen' : 'deselect')}
       </button>
     )
   }
@@ -52,7 +60,7 @@ export default function RegionMap({
     <section className="bg-white rounded-xl border border-gray-100 p-4">
       <h2 className="text-sm font-semibold text-gray-900">{de ? 'Regionen' : 'Regions'}</h2>
       <p className="text-xs text-gray-500 mb-2">
-        {de ? 'Klick auf ein Land wechselt die Stufe.' : 'Click a state to change its level.'}
+        {hint}
       </p>
       <svg viewBox="0 0 356 420" className="w-full max-h-[380px]">
         {Object.entries(STATES).map(([id, s]) => (
@@ -62,12 +70,12 @@ export default function RegionMap({
             fill={FILL[priority(id)]}
             stroke="var(--map-line)"
             strokeWidth={1.5}
-            role="button"
-            tabIndex={0}
+            role={onChange ? 'button' : 'img'}
+            tabIndex={onChange ? 0 : undefined}
             aria-label={`${s.name}, ${label(priority(id))}, ${count(id)}`}
             onClick={() => cycle(id)}
             onKeyDown={onKey(id)}
-            className="cursor-pointer hover:opacity-80 focus:outline-none focus-visible:stroke-gray-900"
+            className={onChange && 'cursor-pointer hover:opacity-80 focus:outline-none focus-visible:stroke-gray-900'}
           >
             <title>{`${s.name}: ${label(priority(id))}`}</title>
           </path>
@@ -82,18 +90,18 @@ export default function RegionMap({
         ))}
       </svg>
       <div className="flex flex-wrap gap-3 text-xs text-gray-600 my-2">
-        {[2, 1, 0].map(p => (
+        {[...levels].reverse().map(p => (
           <span key={p} className="inline-flex items-center gap-1.5">
             <span className="w-3 h-3 rounded" style={{ background: FILL[p] }} />
-            {label(p as Priority)}
+            {label(p)}
           </span>
         ))}
       </div>
-      <div className="flex flex-wrap gap-2">
+      {onChange && <div className="flex flex-wrap gap-2">
         {countryButton('DE', de ? 'Deutschland' : 'Germany')}
         {countryButton('AT', de ? 'Österreich' : 'Austria')}
         {count(ABROAD) > 0 && countryButton(ABROAD, de ? 'Andere Länder' : 'Other countries')}
-      </div>
+      </div>}
     </section>
   )
 }
