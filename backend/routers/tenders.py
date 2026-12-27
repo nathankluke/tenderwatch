@@ -11,7 +11,7 @@ router = APIRouter()
 
 
 @router.get("")
-async def list_tenders(
+def list_tenders(
     profile_id: Optional[str] = Query(None),
     min_score: int = Query(0),
     platform: Optional[str] = Query(None),
@@ -69,7 +69,7 @@ async def list_tenders(
 
 
 @router.get("/overview")
-async def overview(profile_id: str = Query(...), user_id: str = Depends(get_user_id)):
+def overview(profile_id: str = Query(...), user_id: str = Depends(get_user_id)):
     """All open tenders of a profile with facts and ratings, best first; the UI filters them."""
     require_member(profile_id, user_id)
     rows = open_scores(
@@ -101,7 +101,7 @@ async def overview(profile_id: str = Query(...), user_id: str = Depends(get_user
 
 
 @router.get("/{tender_id}")
-async def get_tender(
+def get_tender(
     tender_id: str, profile_id: str = Query(...), user_id: str = Depends(get_user_id)
 ):
     require_member(profile_id, user_id)
@@ -122,7 +122,7 @@ async def get_tender(
 
 
 @router.post("/{tender_id}/status")
-async def set_status(
+def set_status(
     tender_id: str,
     body: TenderStatusUpdate,
     user_id: str = Depends(get_user_id),
@@ -133,7 +133,7 @@ async def set_status(
 
 
 @router.delete("/{tender_id}/status", status_code=204)
-async def remove_status(
+def remove_status(
     tender_id: str, profile_id: str = Query(...), user_id: str = Depends(get_user_id)
 ):
     require_member(profile_id, user_id)
@@ -143,7 +143,7 @@ async def remove_status(
 
 
 @router.put("/{tender_id}/rating")
-async def rate(tender_id: str, body: TenderRatingUpdate, user_id: str = Depends(get_user_id)):
+def rate(tender_id: str, body: TenderRatingUpdate, user_id: str = Depends(get_user_id)):
     require_member(body.profile_id, user_id)
     get_client().table("tender_ratings").upsert({
         "tender_id": tender_id,
@@ -157,7 +157,7 @@ async def rate(tender_id: str, body: TenderRatingUpdate, user_id: str = Depends(
 
 
 @router.delete("/{tender_id}/rating")
-async def remove_rating(
+def remove_rating(
     tender_id: str, profile_id: str = Query(...), user_id: str = Depends(get_user_id)
 ):
     require_member(profile_id, user_id)
@@ -187,7 +187,7 @@ def _sync_interested(tender_id: str, user_id: str, profile_id: str, fits: bool) 
 
 
 @router.post("/{tender_id}/extract-keywords")
-async def extract_keywords_from_tender(
+def extract_keywords_from_tender(
     tender_id: str,
     profile_id: str,
     user_id: str = Depends(get_user_id),
@@ -213,5 +213,5 @@ async def extract_keywords_from_tender(
     ]))
 
     from services.ai_service import extract_keywords_from_text
-    keywords = await extract_keywords_from_text(text)
+    keywords = extract_keywords_from_text(text)
     return {"tender_id": tender_id, "extracted_keywords": keywords}

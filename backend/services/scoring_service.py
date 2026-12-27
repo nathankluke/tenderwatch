@@ -2,8 +2,8 @@
 Scores tenders against a user profile using Claude, with keyword matching as fallback.
 """
 
-import asyncio
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from db.supabase_client import get_client
 from services.learning_service import format_examples, load_examples
@@ -12,9 +12,10 @@ logger = logging.getLogger(__name__)
 
 CHUNK_SIZE = 100  # keeps the id list within URL length limits
 RESCORE_TOP = 60
+PARALLEL = 5  # tenders read by Claude at the same time
 
 
-async def score_new_tenders(tender_ids: list[str], profile_id: str, rescore: bool = False):
+def score_new_tenders(tender_ids: list[str], profile_id: str, rescore: bool = False):
     """Scores every tender that Claude has not yet scored for this profile (all if rescore)."""
     if not tender_ids:
         return
@@ -43,35 +44,42 @@ async def score_new_tenders(tender_ids: list[str], profile_id: str, rescore: boo
         else:
             keywords_dict["secondary"].append(kw["keyword"])
 
-    tenders, scored = [], set()
+    tenders, by_claude = [], {}  # by_claude: False for a mere keyword score
     unique_ids = list(dict.fromkeys(tender_ids))
     for i in range(0, len(unique_ids), CHUNK_SIZE):
         chunk = unique_ids[i:i + CHUNK_SIZE]
         tenders += client.table("tenders").select("*").in_("id", chunk).execute().data
-        scored |= {
-            r["tender_id"] for r in client.table("tender_scores").select("tender_id").eq(
+        by_claude |= {
+            r["tender_id"]: bool(r["reason"])
+            for r in client.table("tender_scores").select("tender_id, reason").eq(
                 "profile_id", profile_id
             ).in_("tender_id", chunk).execute().data
         }
 
-    # Only Claude writes the analysis, so a missing one means it has not succeeded yet
-    pending = [t for t in tenders if rescore or t["id"] not in scored or not t.get("analysis")]
-    ai_failures = 0
-
-    for row in pending:
-        t = Tender(
+    pending = [
+        (row, Tender(
             id=row["external_id"],
             platform=row["platform"],
             title=row.get("title") or "",
             client=row.get("client") or "",
             description=row.get("description") or "",
+        ))
+        for row in tenders
+        if rescore or not by_claude.get(row["id"]) or not row.get("analysis")
+    ]
+    ai_failures = 0
+
+    def ask_claude(item):
+        row, t = item
+        return ai_process_tender(
+            t, profile["search_profile"], format_examples(examples, skip_tender_id=row["id"])
         )
+
+    pool = ThreadPoolExecutor(PARALLEL)
+    for (row, t), result in zip(pending, pool.map(ask_claude, pending)):
         score, matched = keyword_score(t, keywords_dict, priority_clients)
         values = {"score": score, "rank": score * 10}
 
-        result = ai_process_tender(
-            t, profile["search_profile"], format_examples(examples, skip_tender_id=row["id"])
-        )
         if result:
             values = {k: result[k] for k in ("score", "rank", "reason")}
             client.table("tenders").update(
@@ -79,7 +87,7 @@ async def score_new_tenders(tender_ids: list[str], profile_id: str, rescore: boo
             ).eq("id", row["id"]).execute()
         else:
             ai_failures += 1
-            if row["id"] in scored:
+            if row["id"] in by_claude:
                 continue  # keep the earlier score
 
         client.table("tender_scores").upsert({
@@ -90,6 +98,7 @@ async def score_new_tenders(tender_ids: list[str], profile_id: str, rescore: boo
             **values,
         }, on_conflict="tender_id,profile_id").execute()
 
+    pool.shutdown()
     logger.info(
         f"Scoring Profil {profile_id}: {len(pending)} bewertet, "
         f"{len(tenders) - len(pending)} bereits bekannt, {ai_failures} ohne KI-Bewertung"
@@ -101,7 +110,7 @@ def rescore_top(profile_id: str):
     rows = open_scores(profile_id, "tender_id").order(
         "rank", desc=True
     ).limit(RESCORE_TOP).execute().data
-    asyncio.run(score_new_tenders([r["tender_id"] for r in rows], profile_id, rescore=True))
+    score_new_tenders([r["tender_id"] for r in rows], profile_id, rescore=True)
 
 
 def open_scores(profile_id: str, columns: str, tender_columns: str = "id"):

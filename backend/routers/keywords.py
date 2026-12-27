@@ -1,42 +1,51 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from middleware.auth import get_user_id
 from db.supabase_client import get_client
 from services.access import require_member
-from models.schemas import KeywordCreate
+from models.schemas import KeywordCreate, KeywordList
 
 router = APIRouter()
 
 
 @router.get("/{profile_id}/keywords")
-async def list_keywords(profile_id: str, user_id: str = Depends(get_user_id)):
+def list_keywords(profile_id: str, user_id: str = Depends(get_user_id)):
     require_member(profile_id, user_id)
     client = get_client()
     result = client.table("keywords").select("*").eq("profile_id", profile_id).order("category").order("keyword").execute()
     return result.data
 
 
-@router.post("/{profile_id}/keywords", status_code=201)
-async def add_keyword(
-    profile_id: str,
-    body: KeywordCreate,
-    user_id: str = Depends(get_user_id),
-):
-    client = get_client()
-    require_member(profile_id, user_id)
+def save_keywords(profile_id: str, user_id: str, keywords: list[KeywordCreate], source: str) -> list[dict]:
+    """Saves keywords; one that the profile already has takes on the new category."""
+    rows = {
+        k.keyword.strip(): {
+            "profile_id": profile_id,
+            "user_id": user_id,
+            "keyword": k.keyword.strip(),
+            "category": k.category,
+            "source": source,
+            "approved": True,
+        }
+        for k in keywords if k.keyword.strip()
+    }
+    if not rows:
+        return []
+    return get_client().table("keywords").upsert(
+        list(rows.values()), on_conflict="profile_id,keyword"
+    ).execute().data
 
-    result = client.table("keywords").insert({
-        "profile_id": profile_id,
-        "user_id": user_id,
-        "keyword": body.keyword.strip(),
-        "category": body.category,
-        "source": "manual",
-        "approved": True,
-    }).execute()
-    return result.data[0]
+
+@router.post("/{profile_id}/keywords", status_code=201)
+def add_keyword(profile_id: str, body: KeywordCreate, user_id: str = Depends(get_user_id)):
+    require_member(profile_id, user_id)
+    saved = save_keywords(profile_id, user_id, [body], "manual")
+    if not saved:
+        raise HTTPException(422, "Bitte einen Suchbegriff eingeben")
+    return saved[0]
 
 
 @router.delete("/{profile_id}/keywords/{keyword_id}", status_code=204)
-async def delete_keyword(
+def delete_keyword(
     profile_id: str,
     keyword_id: str,
     user_id: str = Depends(get_user_id),
@@ -49,33 +58,7 @@ async def delete_keyword(
 
 
 @router.post("/{profile_id}/keywords/approve")
-async def approve_keywords(
-    profile_id: str,
-    body: dict,  # {keywords: [{keyword, category}]}
-    user_id: str = Depends(get_user_id),
-):
-    """Bulk-insert keywords that the user approved from a PDF extraction."""
-    client = get_client()
+def approve_keywords(profile_id: str, body: KeywordList, user_id: str = Depends(get_user_id)):
+    """Saves the keywords the user picked from a tender."""
     require_member(profile_id, user_id)
-
-    keywords = body.get("keywords", [])
-    if not keywords:
-        return {"inserted": 0}
-
-    rows = [
-        {
-            "profile_id": profile_id,
-            "user_id": user_id,
-            "keyword": kw["keyword"].strip(),
-            "category": kw.get("category", "leistung"),
-            "source": kw.get("source", "pdf_extracted"),
-            "approved": True,
-        }
-        for kw in keywords
-        if kw.get("keyword", "").strip()
-    ]
-
-    result = client.table("keywords").upsert(
-        rows, on_conflict="profile_id,keyword"
-    ).execute()
-    return {"inserted": len(result.data)}
+    return {"inserted": len(save_keywords(profile_id, user_id, body.keywords, "tender_extracted"))}

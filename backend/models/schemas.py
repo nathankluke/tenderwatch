@@ -45,8 +45,11 @@ class Profile(BaseModel):
 # ─── Keywords ───────────────────────────────────────────────────────────────
 
 class KeywordCreate(BaseModel):
-    keyword: str
-    category: str = "leistung"  # 'leistung' | 'allgemein' | 'firma'
+    keyword: str = Field(min_length=2, max_length=100)
+    category: Literal["leistung", "allgemein", "firma"] = "leistung"
+
+class KeywordList(BaseModel):
+    keywords: List[KeywordCreate]
 
 class KeywordApprove(BaseModel):
     keyword_ids: List[str]

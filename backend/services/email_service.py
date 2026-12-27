@@ -6,9 +6,8 @@ Adapted from TenderWatch v2 mailer to work with Supabase data.
 import html
 import os
 import smtplib
-import json
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
@@ -16,6 +15,9 @@ from db.supabase_client import get_client
 from services.regions import department_fit, in_focus, sort_value
 
 logger = logging.getLogger(__name__)
+
+MAX_DAYS = 7
+MAX_ROWS = 60
 
 PHASES = {
     "angebot": "Angebotsphase",
@@ -25,7 +27,7 @@ PHASES = {
 }
 
 
-async def send_digests():
+def send_digests():
     """
     Find all profiles with daily_email_enabled=true,
     get the user's email, build and send the digest.
@@ -34,7 +36,7 @@ async def send_digests():
 
     # Get all profiles with email enabled + user email
     profiles_result = client.table("profiles").select(
-        "id, name, user_id, region_priority, show_change_orders, departments"
+        "id, name, user_id, region_priority, show_change_orders, departments, digest_sent_at"
     ).eq("daily_email_enabled", True).execute()
 
     for profile in profiles_result.data:
@@ -45,7 +47,8 @@ async def send_digests():
             if not email:
                 continue
 
-            tenders = _get_todays_tenders(profile)
+            now = datetime.now(timezone.utc)
+            tenders = _get_new_tenders(profile, now)
             if not tenders:
                 logger.info(f"Keine Ausschreibungen für {profile['name']} – kein E-Mail")
                 continue
@@ -62,21 +65,27 @@ async def send_digests():
 
             body = _build_html(tenders, profile["name"])
             _send_smtp(recipients, f"TenderWatch – {profile['name']} – {datetime.now().strftime('%d.%m.%Y')}", body)
+            client.table("profiles").update({"digest_sent_at": now.isoformat()}).eq(
+                "id", profile["id"]
+            ).execute()
             logger.info(f"Digest versendet an {', '.join(recipients)} für Profil '{profile['name']}'")
 
         except Exception as e:
             logger.error(f"Digest Fehler für Profil {profile['id']}: {e}")
 
 
-def _get_todays_tenders(profile: dict, min_score: int = 5, limit: int = 25) -> list:
-    """New tenders of the last day that match the profile's current focus, best first."""
+def _get_new_tenders(profile: dict, now: datetime, min_score: int = 5) -> list:
+    """Open tenders in the profile's focus that no digest has shown yet, best first."""
     client = get_client()
-    grenze = (datetime.now() - timedelta(days=1)).isoformat()
+    # Counting from the last digest that was really sent, so a failed one is made up for
+    since = now - timedelta(days=1)
+    if profile.get("digest_sent_at"):
+        since = max(datetime.fromisoformat(profile["digest_sent_at"]), now - timedelta(days=MAX_DAYS))
 
     scores = client.table("tender_scores").select(
         "score, rank, matched_keywords, tenders(*)"
     ).eq("profile_id", profile["id"]).gte("score", min_score).gte(
-        "scored_at", grenze
+        "scored_at", since.isoformat()
     ).execute().data
     ratings = {r["tender_id"]: r["rating"] for r in client.table("tender_ratings").select(
         "tender_id, rating"
@@ -92,10 +101,11 @@ def _get_todays_tenders(profile: dict, min_score: int = 5, limit: int = 25) -> l
         }
         for s in scores
     ]
-    rows = [r for r in rows if in_focus(r, profile)]
+    today = str(now.date())
+    rows = [r for r in rows if in_focus(r, profile) and (r.get("deadline") or today) >= today]
     for r in rows:
         r["departments"] = [d["name"] for d in profile["departments"] if department_fit(r, d)]
-    return sorted(rows, key=lambda r: sort_value(r, profile), reverse=True)[:limit]
+    return sorted(rows, key=lambda r: sort_value(r, profile), reverse=True)
 
 
 def _score_color(score: int) -> str:
@@ -108,17 +118,20 @@ def _score_color(score: int) -> str:
 def _build_html(tenders: list, profile_name: str) -> str:
     datum = datetime.now().strftime("%d.%m.%Y")
     rows = ""
-    for t in tenders:
+    def text(value) -> str:
+        return html.escape(str(value or ""))
+
+    for t in tenders[:MAX_ROWS]:
         score = t.get("score", 0)
         farbe = _score_color(score)
-        kws = ", ".join(t.get("matched_keywords") or [])
-        departments = ", ".join(html.escape(d) for d in t["departments"])
+        kws = text(", ".join(t.get("matched_keywords") or []))
+        departments = text(", ".join(t["departments"]))
         phase = PHASES.get((t.get("facts") or {}).get("phase"), "Phase nicht angegeben")
         links = ""
         if t.get("url"):
-            links += f'<a href="{t["url"]}" style="color:#2563eb">Details</a>'
+            links += f'<a href="{text(t["url"])}" style="color:#2563eb">Details</a>'
         if t.get("pdf_url"):
-            links += f' · <a href="{t["pdf_url"]}" style="color:#2563eb">PDF</a>'
+            links += f' · <a href="{text(t["pdf_url"])}" style="color:#2563eb">PDF</a>'
 
         rows += f"""
         <tr style="border-bottom:1px solid #e5e7eb">
@@ -127,9 +140,9 @@ def _build_html(tenders: list, profile_name: str) -> str:
               padding:3px 10px;font-weight:bold">{score}/10</span>
           </td>
           <td style="padding:10px">
-            <div style="font-weight:600">{t.get('title','')}</div>
-            <div style="color:#6b7280;font-size:12px">{t.get('client','') or ''} · {t.get('platform','')}</div>
-            {"<div style='color:#374151;font-size:12px;margin-top:4px'>" + t.get('summary','') + "</div>" if t.get('summary') else ""}
+            <div style="font-weight:600">{text(t.get('title'))}</div>
+            <div style="color:#6b7280;font-size:12px">{text(t.get('client'))} · {text(t.get('platform'))}</div>
+            {"<div style='color:#374151;font-size:12px;margin-top:4px'>" + text(t.get('summary')) + "</div>" if t.get('summary') else ""}
             {"<div style='font-size:12px;color:#374151;margin-top:4px'>Abteilung: " + departments + "</div>" if departments else ""}
             {"<div style='font-size:11px;color:#6b7280;margin-top:4px'>Keywords: " + kws + "</div>" if kws else ""}
             {"<div style='margin-top:6px;font-size:12px'>" + links + "</div>" if links else ""}
@@ -140,13 +153,15 @@ def _build_html(tenders: list, profile_name: str) -> str:
         </tr>"""
 
     web_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
+    more = len(tenders) - MAX_ROWS
+    more_note = f'<p style="color:#374151">{more} weitere stehen in TenderWatch.</p>' if more > 0 else ""
     return f"""<!DOCTYPE html>
 <html lang="de"><head><meta charset="UTF-8"></head>
 <body style="font-family:Arial,sans-serif;background:#f9fafb;margin:0;padding:0">
   <table width="100%" cellspacing="0" cellpadding="0">
     <tr><td style="background:#1e3a5f;padding:24px 32px">
       <h1 style="color:white;margin:0;font-size:22px">TenderWatch</h1>
-      <p style="color:#93c5fd;margin:4px 0 0">{profile_name} · {datum}</p>
+      <p style="color:#93c5fd;margin:4px 0 0">{text(profile_name)} · {datum}</p>
     </td></tr>
     <tr><td style="padding:24px 32px">
       <table width="100%" cellspacing="0">
@@ -157,6 +172,7 @@ def _build_html(tenders: list, profile_name: str) -> str:
         </tr></thead>
         <tbody>{rows}</tbody>
       </table>
+      {more_note}
     </td></tr>
     <tr><td style="background:#1e3a5f;padding:16px 32px;text-align:center">
       <a href="{web_url}" style="color:#93c5fd;font-size:13px">TenderWatch öffnen</a>
@@ -169,7 +185,7 @@ def send_test(email: str):
     _send_smtp([email], "TenderWatch – Test", "<p>Der E-Mail-Versand von TenderWatch funktioniert.</p>")
 
 
-def _send_smtp(recipients: list, subject: str, html: str):
+def _send_smtp(recipients: list, subject: str, body: str):
     host = os.getenv("SMTP_HOST", "smtp.gmail.com")
     port = int(os.getenv("SMTP_PORT", "587"))
     user = os.getenv("SMTP_USER", "")
@@ -183,7 +199,7 @@ def _send_smtp(recipients: list, subject: str, html: str):
     msg["From"] = user
     msg["To"] = ", ".join(recipients)
     msg.attach(MIMEText("TenderWatch – Bitte HTML-Ansicht verwenden.", "plain", "utf-8"))
-    msg.attach(MIMEText(html, "html", "utf-8"))
+    msg.attach(MIMEText(body, "html", "utf-8"))
 
     with smtplib.SMTP(host, port, timeout=30) as server:
         server.starttls()

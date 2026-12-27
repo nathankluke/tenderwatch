@@ -4,12 +4,10 @@ Maps the Tender dataclass (from scraper/base.py) to the Supabase schema.
 """
 
 import logging
-import sys
-import os
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from db.supabase_client import get_client
 from scraper import ALL_SCRAPERS
+from scraper.base import Tender
 
 logger = logging.getLogger(__name__)
 
@@ -28,143 +26,95 @@ def _load_profile_keywords(profile_id: str) -> tuple[list[str], list[str]]:
     return by_category["leistung"] + by_category["allgemein"], by_category["firma"]
 
 
-def _dedupe_key(title: str, client: str | None) -> tuple[str, str]:
-    return title.strip().lower(), (client or "").strip().lower()
+def _same_tender(a: dict, b: dict) -> bool:
+    """TED gives all versions of a tender one procedure id; without it, title and client must do."""
+    procedures = [(t.get("facts") or {}).get("procedure") for t in (a, b)]
+    if all(procedures):
+        return procedures[0] == procedures[1]
+    return all(
+        (a[k] or "").strip().lower() == (b[k] or "").strip().lower() for k in ("title", "client")
+    )
 
 
-def _save_tender(client, data: dict) -> str | None:
+def _latest_versions(tenders: list[dict]) -> list[dict]:
+    """Only the newest notice of each tender, e.g. the one with the extended deadline."""
+    latest = []
+    for t in sorted(tenders, key=lambda t: (t["publication_date"] or "", t["external_id"]), reverse=True):
+        if not any(_same_tender(t, other) for other in latest):
+            latest.append(t)
+    return latest
+
+
+def _save_tender(client, data: dict) -> str:
     """Stores a tender; a republished notice updates the existing row instead of adding one."""
-    query = client.table("tenders").select("id, external_id, publication_date").eq(
-        "platform", data["platform"]
-    ).eq("title", data["title"])
-    query = query.eq("client", data["client"]) if data["client"] else query.is_("client", "null")
-    existing = query.execute().data
+    def find(column: str, value: str) -> list[dict]:
+        return client.table("tenders").select(
+            "id, external_id, title, client, publication_date, facts"
+        ).eq("platform", data["platform"]).eq(column, value).execute().data
 
-    if existing and all(r["external_id"] != data["external_id"] for r in existing):
-        latest = max(existing, key=lambda r: r["publication_date"] or "")
-        if (data["publication_date"] or "") > (latest["publication_date"] or ""):
-            client.table("tenders").update(data).eq("id", latest["id"]).execute()
-        return latest["id"]
+    known = find("external_id", data["external_id"])
+    if not known:
+        procedure = data["facts"].get("procedure")
+        versions = (find("facts->>procedure", procedure) if procedure else []) or [
+            r for r in find("title", data["title"]) if _same_tender(r, data)
+        ]
+        known = sorted(versions, key=lambda r: r["publication_date"] or "")[-1:]
+        if known and (data["publication_date"] or "") < (known[0]["publication_date"] or ""):
+            return known[0]["id"]
 
-    result = client.table("tenders").upsert(
-        data, on_conflict="external_id,platform"
-    ).execute()
-    return result.data[0]["id"] if result.data else None
-
-
-def _load_scraper_config() -> dict:
-    """Load scraper config from Supabase settings or return sensible defaults."""
-    try:
-        client = get_client()
-        result = client.table("settings").select("value").eq(
-            "key", "scraper_config"
-        ).limit(1).execute()
-        if result.data:
-            import json
-            return json.loads(result.data[0]["value"]) if isinstance(result.data[0]["value"], str) else result.data[0]["value"]
-    except Exception:
-        pass
-    return {}
+    if known:
+        client.table("tenders").update(data).eq("id", known[0]["id"]).execute()
+        return known[0]["id"]
+    return client.table("tenders").insert(data).execute().data[0]["id"]
 
 
-async def run_all_scrapers(profile_id: str = None) -> list[str]:
+def run_all_scrapers(profile_id: str) -> list[str]:
     """
-    Runs all scrapers with profile-specific keywords.
-    Upserts tenders into Supabase and links them to the profile.
+    Searches all platforms with the profile's keywords and saves the results.
     Returns the UUIDs of all tenders found (new and already known).
     """
     client = get_client()
-    new_ids = []
-    config = _load_scraper_config()
-
-    # Load keywords for this profile
-    keywords, buyers = [], []
-    if profile_id:
-        keywords, buyers = _load_profile_keywords(profile_id)
-
+    keywords, buyers = _load_profile_keywords(profile_id)
     if not keywords and not buyers:
         logger.warning("Keine Keywords gefunden — Scraper übersprungen.")
         return []
 
-    # Pass keywords into config so scrapers can use them
-    config["keywords"] = keywords
-    config["buyers"] = buyers
-
+    ids = []
     for ScraperClass in ALL_SCRAPERS:
-        platform_name = getattr(ScraperClass, 'PLATFORM_NAME', ScraperClass.__name__)
-
-        run_record = client.table("scrape_runs").insert({
-            "platform": platform_name,
+        platform = ScraperClass.PLATFORM_NAME
+        run_id = client.table("scrape_runs").insert({
+            "platform": platform,
             "status": "running",
-        }).execute()
-        run_id = run_record.data[0]["id"]
+        }).execute().data[0]["id"]
 
         try:
-            scraper = ScraperClass(config=config)
-            tenders = scraper.fetch(keywords=keywords)
-            logger.info(f"{platform_name}: {len(tenders)} gefunden")
-
-            # Newest first, so a republished notice wins over its older version
-            tenders.sort(key=lambda t: t.publication_date or "", reverse=True)
-            unique = {}
-            for t in tenders:
-                unique.setdefault(_dedupe_key(t.title, t.client), t)
-            tenders = list(unique.values())
-            logger.info(f"{platform_name}: {len(tenders)} nach Deduplizierung")
-
-            platform_new = 0
-            for t in tenders:
-                external_id = (getattr(t, 'id', None) or
-                               getattr(t, 'externe_id', None) or "")
-                if not external_id:
-                    continue
-
-                tender_data = {
-                    "external_id":      str(external_id),
-                    "platform":         getattr(t, 'platform', getattr(t, 'plattform', platform_name)),
-                    "title":            getattr(t, 'title', getattr(t, 'titel', '')) or '',
-                    "client":           getattr(t, 'client', getattr(t, 'auftraggeber', None)) or None,
-                    "deadline":         _safe_date(getattr(t, 'deadline', getattr(t, 'frist', None))),
-                    "publication_date": _safe_date(getattr(t, 'publication_date', getattr(t, 'veroeffentlicht', None))),
-                    "description":      (getattr(t, 'description', getattr(t, 'beschreibung', None)) or '')[:6000],
-                    "url":              getattr(t, 'detail_url', getattr(t, 'url', None)) or None,
-                    "pdf_url":          getattr(t, 'pdf_url', None) or None,
-                    "facts":            t.facts,
-                }
-
-                tender_uuid = _save_tender(client, tender_data)
-
-                if tender_uuid:
-                    new_ids.append(tender_uuid)
-                    platform_new += 1
-
-                    # Link tender to profile
-                    if profile_id:
-                        try:
-                            client.table("profile_tenders").upsert({
-                                "profile_id": profile_id,
-                                "tender_id": tender_uuid,
-                            }, on_conflict="profile_id,tender_id").execute()
-                        except Exception:
-                            pass  # Table might not exist yet
-
-            client.table("scrape_runs").update({
-                "status":        "success",
-                "tenders_found": len(tenders),
-                "tenders_new":   platform_new,
-                "finished_at":   "now()",
-            }).eq("id", run_id).execute()
-
+            found = ScraperClass(config={"keywords": keywords, "buyers": buyers}).fetch()
+            tenders = _latest_versions([_to_row(t) for t in found])
+            logger.info(f"{platform}: {len(found)} gefunden, {len(tenders)} ohne ältere Fassungen")
+            ids += [_save_tender(client, t) for t in tenders]
+            result = {"status": "success", "tenders_found": len(tenders)}
         except Exception as e:
-            logger.error(f"{platform_name} Fehler: {e}")
-            client.table("scrape_runs").update({
-                "status":        "error",
-                "error_message": str(e)[:500],
-                "finished_at":   "now()",
-            }).eq("id", run_id).execute()
+            logger.error(f"{platform} Fehler: {e}")
+            result = {"status": "error", "error_message": str(e)[:500]}
 
-    logger.info(f"Scraping gesamt: {len(new_ids)} Ausschreibungen")
-    return new_ids
+        client.table("scrape_runs").update({**result, "finished_at": "now()"}).eq("id", run_id).execute()
+
+    return ids
+
+
+def _to_row(t: Tender) -> dict:
+    return {
+        "external_id":      t.id,
+        "platform":         t.platform,
+        "title":            t.title,
+        "client":           t.client or None,
+        "deadline":         _safe_date(t.deadline),
+        "publication_date": _safe_date(t.publication_date),
+        "description":      t.description[:6000],
+        "url":              t.detail_url or None,
+        "pdf_url":          t.pdf_url or None,
+        "facts":            t.facts,
+    }
 
 
 def _safe_date(value) -> str | None:

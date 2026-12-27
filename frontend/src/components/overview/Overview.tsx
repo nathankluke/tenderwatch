@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { useLocale } from 'next-intl'
-import { api, type Profile, type RankedTender } from '@/lib/api'
+import { api, ApiError, type Profile, type RankedTender } from '@/lib/api'
 import { departmentRegions, fitLevel, isVisible, PROJECT_TYPES, REACH_LABELS, sortValue, type View, VIEWS } from '@/lib/focus'
 import FitChart from './FitChart'
 import type { RateHandler } from './RatingButtons'
@@ -83,8 +83,10 @@ export default function Overview({
     try {
       await api.dashboard.scan(profile.id)
       setScanMessage(de ? 'Scan gestartet. Ergebnisse erscheinen in ca. 10 Minuten.' : 'Scan started. Results appear in about 10 minutes.')
-    } catch {
-      setScanMessage(de ? 'Scan konnte nicht gestartet werden.' : 'Could not start the scan.')
+    } catch (e) {
+      setScanMessage(e instanceof ApiError && e.status === 409
+        ? (de ? 'Es wurde gerade schon ein Scan gestartet. Bitte in 10 Minuten noch einmal versuchen.' : 'A scan was started just now. Please try again in 10 minutes.')
+        : (de ? 'Scan konnte nicht gestartet werden.' : 'Could not start the scan.'))
     }
   }
 

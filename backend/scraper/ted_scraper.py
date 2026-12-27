@@ -6,6 +6,7 @@ No API key required for search.
 """
 
 import logging
+import re
 from datetime import date
 
 from services.regions import to_region
@@ -13,18 +14,25 @@ from .base import BaseScraper, Tender
 
 logger = logging.getLogger(__name__)
 
-# CPV codes focused on construction management / supervision / project controls
+# CPV codes for supervising, managing and controlling construction work
 PRIMARY_CPV = [
-    "71540000",  # Construction management services
-    "71521000",  # Construction supervision services
-    "71541000",  # Bauverwaltungsdienstleistungen
-    "71520000",  # Bauaufsicht
+    "71540000",  # Construction management
+    "71521000",  # Construction supervision
+    "71541000",  # Construction project management
+    "71520000",  # Construction supervision (group)
+    "71247000",  # Supervision of building work
+    "71248000",  # Supervision of project and documentation
+    "71244000",  # Calculation and monitoring of costs
 ]
 
-MAX_KEYWORDS = 40
+KEYWORDS_PER_QUERY = 60
+PAGE_SIZE = 250  # maximum of the API
+MAX_PAGES = 20
 
 # Calls for tenders, calls for expressions of interest and prior information
 NOTICE_TYPES = "cn-standard, pin-cfc-standard, pin-only"
+# Titles alone are often as vague as "Los 2"
+SEARCHED_FIELDS = ("notice-title", "description-lot", "description-proc")
 # Procedures in which a tender deadline is really the next step
 ONE_STAGE = ("open", "neg-wo-call", "oth-single")
 
@@ -35,6 +43,7 @@ class TEDScraper(BaseScraper):
 
     RESULT_FIELDS = [
         "publication-number",
+        "procedure-identifier",
         "notice-title",
         "buyer-name",
         "buyer-country",
@@ -59,116 +68,60 @@ class TEDScraper(BaseScraper):
         "place-of-performance-city-lot",
     ]
 
-    def __init__(self, config: dict | None = None):
-        super().__init__(config)
-
     def fetch(self, keywords: list[str] | None = None) -> list[Tender]:
-        """
-        Zweistufige Suche:
-        1. Nach spezifischen Auftraggebern (TSOs etc.) — breit
-        2. Nach Keywords + CPV-Codes — gezielt
-        """
-        if not keywords:
-            keywords = self.config.get("keywords", [])
+        """Everything of the last days from one of the buyers, or in DE/AT with a keyword or CPV code."""
+        keywords = keywords or self.config.get("keywords", [])
+        tenders = {}
+        for i in range(0, max(len(keywords), 1), KEYWORDS_PER_QUERY):
+            query = self.build_query(
+                keywords[i:i + KEYWORDS_PER_QUERY],
+                self.config.get("buyers", []) if i == 0 else [],
+                self.config.get("days_back", 30),
+            )
+            tenders.update((t.id, t) for t in self.search(query))
+        logger.info(f"[TED] Gesamt: {len(tenders)} eindeutige Ausschreibungen")
+        return list(tenders.values())
 
-        days_back = self.config.get("days_back", 30)
-        buyers = self.config.get("buyers", [])
+    @staticmethod
+    def build_query(keywords: list[str], buyers: list[str], days_back: int) -> str:
+        """One query for everything, so a busy API cannot silently drop single terms."""
+        def term(text: str) -> str:
+            return '"' + " ".join(re.sub(r'["\\\\*?]', " ", text).split()) + '"'
 
-        all_tenders = []
-
-        # Strategie 1: Suche nach Auftraggebern (z.B. TenneT, Amprion)
+        keywords = [k for k in keywords if re.search(r"\w", k)]
+        matches = [f"classification-cpv IN ({', '.join(PRIMARY_CPV)})"] + [
+            f"{field} ~ {term(k)}" for k in keywords for field in SEARCHED_FIELDS
+        ]
+        found = f"(organisation-country-buyer IN (DEU, AUT) AND ({' OR '.join(matches)}))"
         if buyers:
-            results = self._search_by_buyers(buyers, days_back)
-            all_tenders.extend(results)
-            logger.info(f"[TED] Auftraggeber-Suche: {len(results)} Ergebnisse")
-
-        # Strategie 2: Suche nach Keywords in Titel/Beschreibung
-        if keywords:
-            for kw in keywords[:MAX_KEYWORDS]:
-                results = self._search_keyword(kw, days_back)
-                all_tenders.extend(results)
-
-        # Strategie 3: Suche nach primären CPV-Codes
-        cpv_results = self._search_by_cpv(PRIMARY_CPV, days_back)
-        all_tenders.extend(cpv_results)
-        logger.info(f"[TED] CPV-Suche: {len(cpv_results)} Ergebnisse")
-
-        # Deduplizieren
-        seen = set()
-        unique = []
-        for t in all_tenders:
-            if t.id not in seen:
-                seen.add(t.id)
-                unique.append(t)
-
-        logger.info(f"[TED] Gesamt: {len(unique)} eindeutige Ausschreibungen")
-        return unique
-
-    def _search_by_buyers(self, buyers: list[str], days_back: int) -> list[Tender]:
-        """Suche nach bestimmten Auftraggebern."""
-        buyer_clauses = " OR ".join(f'buyer-name ~ "{b}"' for b in buyers)
-        query = (
-            f'notice-type IN ({NOTICE_TYPES}) '
-            f'AND publication-date >= today(-{days_back}) '
-            f'AND ({buyer_clauses})'
+            found = " OR ".join([found, *(f"buyer-name ~ {term(b)}" for b in buyers)])
+        return (
+            f"notice-type IN ({NOTICE_TYPES}) "
+            f"AND publication-date >= today(-{days_back}) AND ({found})"
         )
-        return self._execute_search(query, f"Auftraggeber: {', '.join(buyers[:3])}")
 
-    def _search_keyword(self, keyword: str, days_back: int) -> list[Tender]:
-        """Suche nach einem Keyword in DE/AT Ausschreibungen."""
-        query = (
-            f'notice-type IN ({NOTICE_TYPES}) '
-            f'AND organisation-country-buyer IN (DEU, AUT) '
-            f'AND publication-date >= today(-{days_back}) '
-            f'AND (notice-title ~ "{keyword}" OR description-lot ~ "{keyword}")'
-        )
-        return self._execute_search(query, f"Keyword: {keyword}")
-
-    def _search_by_cpv(self, cpv_codes: list[str], days_back: int) -> list[Tender]:
-        """Suche nach CPV-Codes in DE/AT."""
-        cpv_str = ", ".join(cpv_codes)
-        query = (
-            f'notice-type IN ({NOTICE_TYPES}) '
-            f'AND organisation-country-buyer IN (DEU, AUT) '
-            f'AND publication-date >= today(-{days_back}) '
-            f'AND classification-cpv IN ({cpv_str})'
-        )
-        return self._execute_search(query, f"CPV: {cpv_str[:40]}")
-
-    def _execute_search(self, query: str, label: str) -> list[Tender]:
-        """Führt eine TED-Suche aus und gibt Tender-Objekte zurück."""
-        payload = {
-            # TED returns oldest first by default, which would cut off new notices
-            "query": f"{query} SORT BY publication-date DESC",
-            "fields": self.RESULT_FIELDS,
-            "limit": 100,
-            "page": 1,
-        }
-
-        logger.info(f"[TED] {label}")
-        resp = self.post(self.SEARCH_URL, json=payload)
-        if not resp:
-            return []
-
-        try:
-            data = resp.json()
-        except Exception as e:
-            logger.error(f"[TED] JSON-Parse-Fehler: {e}")
-            return []
-
-        notices = data.get("notices", [])
-        total = data.get("totalNoticeCount", 0)
-        logger.info(f"[TED] {label}: {len(notices)} von {total} Ergebnissen")
-
+    def search(self, query: str) -> list[Tender]:
+        """All notices for a query, newest first. Raises if TED does not answer."""
         tenders = []
-        for notice in notices:
-            try:
-                t = self._parse_notice(notice)
-                if t:
-                    tenders.append(t)
-            except Exception as e:
-                logger.warning(f"[TED] Fehler beim Parsen: {e}")
-
+        for page in range(1, MAX_PAGES + 1):
+            resp = self.session.post(self.SEARCH_URL, timeout=self.REQUEST_TIMEOUT, json={
+                "query": f"{query} SORT BY publication-date DESC",
+                "fields": self.RESULT_FIELDS,
+                "limit": PAGE_SIZE,
+                "page": page,
+            })
+            if not resp.ok:
+                raise RuntimeError(f"TED antwortet mit {resp.status_code}: {resp.text[:300]}")
+            data = resp.json()
+            notices = data.get("notices", [])
+            for notice in notices:
+                try:
+                    if t := self._parse_notice(notice):
+                        tenders.append(t)
+                except Exception as e:
+                    logger.warning(f"[TED] {notice.get('publication-number')} nicht lesbar: {e}")
+            if page * PAGE_SIZE >= data.get("totalNoticeCount", 0) or not notices:
+                break
         return tenders
 
     def _parse_notice(self, notice: dict) -> Tender | None:
@@ -286,6 +239,7 @@ class TEDScraper(BaseScraper):
             "start": starts[0] if starts else "",
             "months": round(months),
             "value": round(value),
+            "procedure": notice.get("procedure-identifier") or "",
             "lots": len(cls._get_texts(notice.get("title-lot"), unique=False)),
         }
         return {k: v for k, v in facts.items() if v}

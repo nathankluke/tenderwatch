@@ -20,7 +20,7 @@ def _get_client() -> Anthropic:
     return _client
 
 
-async def extract_keywords_from_text(text: str) -> list[dict]:
+def extract_keywords_from_text(text: str) -> list[dict]:
     """
     Extracts relevant keywords from a free-text tender or PDF.
     Returns list of {keyword, category} dicts.

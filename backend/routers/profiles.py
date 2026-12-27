@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 
 @router.get("")
-async def list_profiles(user_id: str = Depends(get_user_id)):
+def list_profiles(user_id: str = Depends(get_user_id)):
     client = get_client()
     roles = {m["profile_id"]: m["role"] for m in client.table("profile_members").select(
         "profile_id, role"
@@ -26,7 +26,7 @@ async def list_profiles(user_id: str = Depends(get_user_id)):
 
 
 @router.post("", status_code=201)
-async def create_profile(body: ProfileCreate, user: dict = Depends(verify_token)):
+def create_profile(body: ProfileCreate, user: dict = Depends(verify_token)):
     client = get_client()
     result = client.table("profiles").insert({
         "user_id": user["sub"],
@@ -39,14 +39,14 @@ async def create_profile(body: ProfileCreate, user: dict = Depends(verify_token)
 
 
 @router.get("/{profile_id}")
-async def get_profile(profile_id: str, user_id: str = Depends(get_user_id)):
+def get_profile(profile_id: str, user_id: str = Depends(get_user_id)):
     member = require_member(profile_id, user_id)
     result = get_client().table("profiles").select("*").eq("id", profile_id).single().execute()
     return {**result.data, "role": member["role"]}
 
 
 @router.put("/{profile_id}")
-async def update_profile(
+def update_profile(
     profile_id: str,
     body: ProfileUpdate,
     background_tasks: BackgroundTasks,
@@ -77,7 +77,7 @@ def learn(profile_id: str, user_id: str = Depends(get_user_id)):
 
 
 @router.delete("/{profile_id}", status_code=204)
-async def delete_profile(profile_id: str, user_id: str = Depends(get_user_id)):
+def delete_profile(profile_id: str, user_id: str = Depends(get_user_id)):
     require_owner(profile_id, user_id)
     get_client().table("profiles").delete().eq("id", profile_id).execute()
 
@@ -98,7 +98,7 @@ def test_email(profile_id: str, user: dict = Depends(verify_token)):
 
 
 @router.put("/{profile_id}/email-toggle")
-async def toggle_email(profile_id: str, user_id: str = Depends(get_user_id)):
+def toggle_email(profile_id: str, user_id: str = Depends(get_user_id)):
     require_member(profile_id, user_id)
     client = get_client()
     # Get current value

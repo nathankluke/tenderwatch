@@ -85,7 +85,11 @@ class BaseScraper(ABC):
 
     def _build_session(self) -> requests.Session:
         session = requests.Session()
-        retry = Retry(total=3, backoff_factor=1, status_forcelist=[429, 500, 502, 503, 504])
+        # allowed_methods=None: by default POST requests, which TED needs, are never retried
+        retry = Retry(
+            total=5, backoff_factor=2, status_forcelist=[429, 500, 502, 503, 504],
+            allowed_methods=None, raise_on_status=False,
+        )
         adapter = HTTPAdapter(max_retries=retry)
         session.mount("https://", adapter)
         session.mount("http://", adapter)

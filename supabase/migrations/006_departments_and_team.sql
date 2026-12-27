@@ -1,5 +1,6 @@
 -- Departments per profile, shared profiles, and team work on projects. Safe to run more than once.
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS departments jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS digest_sent_at timestamptz;
 
 -- Only the backend (service role) uses the new tables, so they have RLS without policies.
 CREATE TABLE IF NOT EXISTS profile_members (
@@ -36,6 +37,9 @@ UPDATE tender_status s SET profile_id = (
   SELECT p.id FROM profiles p WHERE p.user_id = s.user_id ORDER BY p.created_at LIMIT 1
 ) WHERE s.profile_id IS NULL;
 ALTER TABLE tender_status DROP CONSTRAINT IF EXISTS tender_status_tender_id_user_id_key;
+ALTER TABLE tender_status DROP CONSTRAINT IF EXISTS tender_status_profile_id_fkey;
+ALTER TABLE tender_status ADD CONSTRAINT tender_status_profile_id_fkey
+  FOREIGN KEY (profile_id) REFERENCES profiles(id) ON DELETE CASCADE;
 CREATE UNIQUE INDEX IF NOT EXISTS tender_status_tender_profile ON tender_status(tender_id, profile_id);
 ALTER TABLE tender_status ADD COLUMN IF NOT EXISTS priority smallint CHECK (priority BETWEEN 1 AND 4);
 ALTER TABLE tender_status ADD COLUMN IF NOT EXISTS vote_until date;

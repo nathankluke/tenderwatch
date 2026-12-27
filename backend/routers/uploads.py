@@ -1,9 +1,10 @@
-import os
 import uuid
 from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException
 from typing import Optional
 from middleware.auth import get_user_id
 from db.supabase_client import get_client
+from models.schemas import KeywordList
+from routers.keywords import save_keywords
 from services.access import require_member
 
 router = APIRouter()
@@ -11,22 +12,22 @@ BUCKET = "pdf-uploads"
 
 
 @router.post("/{profile_id}/upload-pdf")
-async def upload_pdf(
+def upload_pdf(
     profile_id: str,
     file: UploadFile = File(...),
     project_name: Optional[str] = Form(None),
     user_id: str = Depends(get_user_id),
 ):
-    if not file.filename.endswith(".pdf"):
+    if not (file.filename or "").lower().endswith(".pdf"):
         raise HTTPException(400, "Nur PDF-Dateien erlaubt")
 
+    require_member(profile_id, user_id)
     client = get_client()
 
-    require_member(profile_id, user_id)
-
     # Upload to Supabase Storage
-    file_bytes = await file.read()
-    storage_path = f"{user_id}/{profile_id}/{uuid.uuid4()}/{file.filename}"
+    file_bytes = file.file.read()
+    # The storage rejects umlauts in paths, so the original name is only kept in the table
+    storage_path = f"{user_id}/{profile_id}/{uuid.uuid4()}.pdf"
     client.storage.from_(BUCKET).upload(
         storage_path,
         file_bytes,
@@ -56,7 +57,7 @@ async def upload_pdf(
         if not text:
             raise ValueError("Kein Text extrahiert")
 
-        keywords = await extract_keywords_from_text(text)
+        keywords = extract_keywords_from_text(text)
 
         # Update DB record
         client.table("pdf_uploads").update({
@@ -81,42 +82,24 @@ async def upload_pdf(
 
 
 @router.post("/{profile_id}/upload-pdf/{upload_id}/approve")
-async def approve_pdf_keywords(
+def approve_pdf_keywords(
     profile_id: str,
     upload_id: str,
-    body: dict,
+    body: KeywordList,
     user_id: str = Depends(get_user_id),
 ):
     """Save the user-approved keywords from a PDF upload."""
     require_member(profile_id, user_id)
+    saved = save_keywords(profile_id, user_id, body.keywords, "pdf_extracted")
     client = get_client()
-    keywords = body.get("keywords", [])
-
-    if keywords:
-        rows = [
-            {
-                "profile_id": profile_id,
-                "user_id": user_id,
-                "keyword": kw["keyword"].strip(),
-                "category": kw.get("category", "leistung"),
-                "source": "pdf_extracted",
-                "approved": True,
-            }
-            for kw in keywords
-            if kw.get("keyword", "").strip()
-        ]
-        client.table("keywords").upsert(
-            rows, on_conflict="profile_id,keyword"
-        ).execute()
-
     client.table("pdf_uploads").update({"status": "approved"}).eq(
         "id", upload_id
     ).eq("profile_id", profile_id).execute()
-    return {"saved": len(keywords)}
+    return {"saved": len(saved)}
 
 
 @router.delete("/{profile_id}/uploads/{upload_id}", status_code=204)
-async def delete_upload(
+def delete_upload(
     profile_id: str,
     upload_id: str,
     user_id: str = Depends(get_user_id),
@@ -154,7 +137,7 @@ async def delete_upload(
 
 
 @router.get("/{profile_id}/uploads")
-async def list_uploads(profile_id: str, user_id: str = Depends(get_user_id)):
+def list_uploads(profile_id: str, user_id: str = Depends(get_user_id)):
     require_member(profile_id, user_id)
     client = get_client()
     result = client.table("pdf_uploads").select(

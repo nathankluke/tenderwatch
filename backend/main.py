@@ -6,8 +6,10 @@ Runs on Hetzner VPS, consumed by the Next.js frontend on Vercel.
 import logging
 import os
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
+from postgrest.exceptions import APIError
 
 from routers import profiles, keywords, tenders, dashboard, uploads, internal, email_recipients, members, projects
 
@@ -34,6 +36,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.exception_handler(APIError)
+def database_error(_, error: APIError):
+    # No such row, or an id that is not even a valid one
+    if error.code in ("PGRST116", "22P02"):
+        return JSONResponse({"detail": "Nicht gefunden"}, 404)
+    logging.error(f"Datenbank: {error}")
+    return JSONResponse({"detail": "Datenbankfehler"}, 500)
+
+
 app.include_router(profiles.router, prefix="/profiles", tags=["profiles"])
 app.include_router(keywords.router, prefix="/profiles", tags=["keywords"])
 app.include_router(tenders.router, prefix="/tenders", tags=["tenders"])
@@ -47,7 +59,7 @@ app.include_router(projects.router, prefix="/projects", tags=["projects"])
 
 
 @app.get("/health")
-async def health():
+def health():
     from db.supabase_client import get_client
     try:
         client = get_client()

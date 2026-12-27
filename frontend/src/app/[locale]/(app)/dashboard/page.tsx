@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import RightPanel from '@/components/dashboard/RightPanel'
 import Departments from '@/components/departments/Departments'
@@ -34,10 +34,15 @@ export default function DashboardPage() {
   const [error, setError] = useState('')
   const [showEmailModal, setShowEmailModal] = useState(false)
 
+  const shownProfileId = useRef(activeProfileId)
+  shownProfileId.current = activeProfileId
+
   const loadProjects = useCallback(async () => {
     if (!activeProfileId) return
     try {
-      setProjects(await api.projects.list(activeProfileId))
+      const list = await api.projects.list(activeProfileId)
+      // The user may have switched to another profile in the meantime
+      if (shownProfileId.current === activeProfileId) setProjects(list)
     } catch {
       setError(de ? 'Die Projekte konnten nicht geladen werden. Bitte die Seite neu laden.' : 'Could not load the projects. Please reload the page.')
     }

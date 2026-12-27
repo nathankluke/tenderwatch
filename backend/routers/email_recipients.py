@@ -10,7 +10,7 @@ router = APIRouter()
 
 
 @router.get("/{profile_id}/email-recipients")
-async def list_recipients(profile_id: str, user_id: str = Depends(get_user_id)):
+def list_recipients(profile_id: str, user_id: str = Depends(get_user_id)):
     client = get_client()
     require_member(profile_id, user_id)
 
@@ -21,7 +21,7 @@ async def list_recipients(profile_id: str, user_id: str = Depends(get_user_id)):
 
 
 @router.post("/{profile_id}/email-recipients", status_code=201)
-async def add_recipient(
+def add_recipient(
     profile_id: str,
     body: EmailRecipientCreate,
     user_id: str = Depends(get_user_id),
@@ -44,7 +44,7 @@ async def add_recipient(
 
 
 @router.delete("/{profile_id}/email-recipients/{recipient_id}", status_code=204)
-async def remove_recipient(
+def remove_recipient(
     profile_id: str,
     recipient_id: str,
     user_id: str = Depends(get_user_id),
